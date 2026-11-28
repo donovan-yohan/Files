@@ -245,7 +245,7 @@ namespace Files.App.Views.Layouts
 
 			var parameters = (NavigationArguments)eventArgs.Parameter;
 			if (parameters.IsLayoutSwitch)
-				_ = ReloadItemIconsAsync();
+				DeferItemIconReload(ReloadItemIconsAsync);
 
 			FilesystemViewModel_PageTypeUpdated(null, new PageTypeUpdatedEventArgs()
 			{
@@ -300,6 +300,10 @@ namespace Files.App.Views.Layouts
 		{
 			if (e.PropertyName == nameof(ILayoutSettingsService.DetailsViewSize))
 			{
+				var newIconSize = LayoutSizeKindHelper.GetIconSize(FolderLayoutModes.DetailsView);
+				DeferItemIconReload(newIconSize != currentIconSize ? ReloadItemIconsAsync : null);
+				currentIconSize = newIconSize;
+
 				// Get current scroll position
 				var previousOffset = ContentScroller?.VerticalOffset;
 
@@ -310,14 +314,6 @@ namespace Files.App.Views.Layouts
 
 				// Restore correct scroll position
 				ContentScroller?.ChangeView(null, previousOffset, null);
-
-				// Check if icons need to be reloaded
-				var newIconSize = LayoutSizeKindHelper.GetIconSize(FolderLayoutModes.DetailsView);
-				if (newIconSize != currentIconSize)
-				{
-					currentIconSize = newIconSize;
-					_ = ReloadItemIconsAsync();
-				}
 			}
 			else
 			{
@@ -625,7 +621,7 @@ namespace Files.App.Views.Layouts
 		protected override bool CanGetItemFromElement(object element)
 			=> element is ListViewItem;
 
-		private async Task ReloadItemIconsAsync()
+		private async Task ReloadItemIconsAsync(CancellationToken cancellationToken)
 		{
 			if (ParentShellPageInstance is not { } parentShellPage)
 				return;
@@ -636,6 +632,9 @@ namespace Files.App.Views.Layouts
 
 			await Task.WhenAll(filesAndFolders.Select(listedItem =>
 			{
+				if (cancellationToken.IsCancellationRequested)
+					return Task.CompletedTask;
+
 				listedItem.ItemPropertiesInitialized = false;
 				if (FileList.ContainerFromItem(listedItem) is not null)
 					return shellViewModel.LoadExtendedItemPropertiesAsync(listedItem);
@@ -643,7 +642,7 @@ namespace Files.App.Views.Layouts
 					return Task.CompletedTask;
 			}));
 
-			if (shellViewModel.EnabledGitProperties is not GitProperties.None)
+			if (!cancellationToken.IsCancellationRequested && shellViewModel.EnabledGitProperties is not GitProperties.None)
 			{
 				await Task.WhenAll(filesAndFolders.Select(item =>
 				{
