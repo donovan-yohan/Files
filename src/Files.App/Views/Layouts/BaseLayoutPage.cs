@@ -57,6 +57,10 @@ namespace Files.App.Views.Layouts
 		private DispatcherQueueTimer? dragOverTimer;
 		private DispatcherQueueTimer? tapDebounceTimer;
 		private DispatcherQueueTimer? hoverTimer;
+		private DispatcherQueueTimer? itemResizeTimer;
+		private Func<CancellationToken, Task>? pendingItemIconReload;
+		private CancellationTokenSource? activeItemIconReload;
+		private readonly HashSet<ListedItem> itemsRecycledWhileResizing = new(ReferenceEqualityComparer.Instance);
 
 		private readonly DragEventHandler Item_DragOverEventHandler;
 		public event PropertyChangedEventHandler? PropertyChanged;
@@ -927,6 +931,7 @@ namespace Files.App.Views.Layouts
 		{
 			base.OnNavigatingFrom(e);
 			navigationArguments = null;
+			StopItemIconReload();
 
 			// Remove item jumping handler
 			CharacterReceived -= Page_CharacterReceived;
@@ -1312,6 +1317,73 @@ namespace Files.App.Views.Layouts
 			}
 		}
 
+		protected void DeferItemIconReload(Func<CancellationToken, Task>? reload)
+		{
+			pendingItemIconReload = reload ?? pendingItemIconReload;
+			if (activeItemIconReload is { IsCancellationRequested: false } activeReload)
+			{
+				activeReload.Cancel();
+				ParentShellPageInstance?.ShellViewModel?.CancelExtendedPropertiesLoading();
+			}
+
+			if (itemResizeTimer is null)
+			{
+				itemResizeTimer = DispatcherQueue.CreateTimer();
+				itemResizeTimer.IsRepeating = false;
+				itemResizeTimer.Interval = TimeSpan.FromMilliseconds(200);
+				itemResizeTimer.Tick += ItemResizeTimer_Tick;
+			}
+
+			itemResizeTimer.Stop();
+			itemResizeTimer.Start();
+		}
+
+		private async void ItemResizeTimer_Tick(DispatcherQueueTimer sender, object args)
+		{
+			sender.Stop();
+			ReleaseItemsRecycledWhileResizing();
+			if (pendingItemIconReload is not { } reload)
+			{
+				LoadVisibleItemsAfterScrollSettled();
+				return;
+			}
+
+			using var cancellation = new CancellationTokenSource();
+			activeItemIconReload = cancellation;
+			try
+			{
+				await SafetyExtensions.IgnoreExceptions(() => reload(cancellation.Token), App.Logger);
+				if (!cancellation.IsCancellationRequested)
+					pendingItemIconReload = null;
+			}
+			finally
+			{
+				if (ReferenceEquals(activeItemIconReload, cancellation))
+					activeItemIconReload = null;
+			}
+		}
+
+		private void StopItemIconReload()
+		{
+			itemResizeTimer?.Stop();
+			pendingItemIconReload = null;
+			activeItemIconReload?.Cancel();
+			ReleaseItemsRecycledWhileResizing();
+		}
+
+		private void ReleaseItemsRecycledWhileResizing()
+		{
+			if (ParentShellPageInstance?.ShellViewModel is { } shellViewModel)
+			{
+				foreach (var item in itemsRecycledWhileResizing)
+				{
+					if (ItemsControl.ContainerFromItem(item) is null)
+						shellViewModel.ReleaseExtendedProperties(item);
+				}
+			}
+			itemsRecycledWhileResizing.Clear();
+		}
+
 		private DispatcherQueueTimer? scrollSettleTimer;
 
 		// Layouts whose panel exposes a visible range override this so the settle pass can skip off-screen rows
@@ -1321,7 +1393,7 @@ namespace Files.App.Views.Layouts
 		[DynamicWindowsRuntimeCast(typeof(SelectorItem))]
 		private void LoadVisibleItemsAfterScrollSettled()
 		{
-			if (ParentShellPageInstance?.ShellViewModel is not { } shellViewModel)
+			if (itemResizeTimer?.IsRunning == true || ParentShellPageInstance?.ShellViewModel is not { } shellViewModel)
 				return;
 
 			// Collected on the UI thread; the container/panel APIs are UI-affine
@@ -1414,7 +1486,14 @@ namespace Files.App.Views.Layouts
 				{
 					var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
 					shellViewModel.CancelExtendedPropertiesLoadingForItem(recycledItem);
-					shellViewModel.ReleaseExtendedProperties(recycledItem);
+					// A style change can recycle a row and immediately realize it again.
+					if (itemResizeTimer?.IsRunning == true)
+					{
+						recycledItem.ItemPropertiesInitialized = false;
+						itemsRecycledWhileResizing.Add(recycledItem);
+					}
+					else
+						shellViewModel.ReleaseExtendedProperties(recycledItem);
 				}
 				return;
 			}
@@ -1423,6 +1502,9 @@ namespace Files.App.Views.Layouts
 			{
 				UpdateItemToolTip(container, listedItem.ItemTooltipText);
 				InitializeDrag(container, listedItem);
+
+				if (itemResizeTimer?.IsRunning == true)
+					return;
 
 				if (listedItem.PreloadedIconData is not null && listedItem.FileImage is null)
 					EnqueueItemLoad(container, listedItem, shellViewModel => shellViewModel.ApplyCachedThumbnailOrPreloadedIconAsync(listedItem));
@@ -1433,7 +1515,7 @@ namespace Files.App.Views.Layouts
 					args.RegisterUpdateCallback(callbackPhase, (s, c) => EnqueueItemLoad(container, listedItem, shellViewModel =>
 					{
 						// Rows realized mid-scroll are mostly flung past before the gesture ends; the settle pass loads the ones still visible
-						if (shellViewModel.IsScrollInFlight || listedItem.ItemPropertiesInitialized)
+						if (itemResizeTimer?.IsRunning == true || shellViewModel.IsScrollInFlight || listedItem.ItemPropertiesInitialized)
 							return Task.CompletedTask;
 
 						return LoadItemExtendedPropertiesAsync(listedItem, shellViewModel);
@@ -1643,6 +1725,7 @@ namespace Files.App.Views.Layouts
 				return;
 
 			isDisposed = true;
+			StopItemIconReload();
 			UnhookBaseEvents();
 			UnhookScrollDeferTracking();
 			StatusBarViewModel.Dispose();
