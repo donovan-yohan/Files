@@ -483,7 +483,6 @@ namespace Files.App.Views.Layouts
 
 					// Remove old layout from back stack
 					parentShellPage.RemoveLastPageFromBackStack();
-					parentShellPage.ResetNavigationStackLayoutMode();
 				}
 
 				shellViewModel.UpdateEmptyTextType();
@@ -540,13 +539,25 @@ namespace Files.App.Views.Layouts
 			shellViewModel.EmptyTextType = EmptyTextType.None;
 			parentShellPage.ToolbarViewModel.CanRefresh = true;
 
+			var previousDirectory = shellViewModel.WorkingDirectory;
+			var isSameFolderLayoutSwitch = args.IsLayoutSwitch &&
+				!args.IsSearchResultPage && !parentShellPage.InstanceViewModel.IsPageTypeSearchResults &&
+				!shellViewModel.IsLoadingItems && shellViewModel.CurrentFolder is { } currentFolder &&
+				!string.IsNullOrWhiteSpace(args.NavPathParam) &&
+				string.Equals(previousDirectory, args.NavPathParam, StringComparison.Ordinal) &&
+				string.Equals(currentFolder.ItemPath, args.NavPathParam, StringComparison.Ordinal);
+
 			// Derived layouts read the page type as soon as navigation yields.
 			parentShellPage.InstanceViewModel.IsPageTypeSearchResults = args.IsSearchResultPage;
 
-			if (!args.IsSearchResultPage)
+			if (isSameFolderLayoutSwitch)
+			{
+				// Keep the loaded folder and breadcrumbs while the new view binds to its items.
+				parentShellPage.ToolbarViewModel.CanGoForward = false;
+			}
+			else if (!args.IsSearchResultPage)
 			{
 				var navigationPath = args.NavPathParam;
-				var previousDir = shellViewModel.WorkingDirectory;
 				await shellViewModel.SetWorkingDirectoryAsync(navigationPath);
 
 				// Read ahead so the sort and group menus can offer the columns of the folder
@@ -579,8 +590,8 @@ namespace Files.App.Views.Layouts
 					!parentShellPage.InstanceViewModel.IsPageTypeLibrary)
 					folderSettings.DirectoryGroupOption = GroupOption.None;
 
-				if (!args.IsLayoutSwitch || previousDir != workingDir)
-					shellViewModel.RefreshItems(previousDir, SetSelectedItemsOnNavigation);
+				if (!args.IsLayoutSwitch || previousDirectory != workingDir)
+					shellViewModel.RefreshItems(previousDirectory, SetSelectedItemsOnNavigation);
 				else
 					parentShellPage.ToolbarViewModel.CanGoForward = false;
 			}
