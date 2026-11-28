@@ -3,6 +3,7 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
 using WinRT;
 
 namespace Files.App.UserControls
@@ -109,17 +110,16 @@ namespace Files.App.UserControls
 			{
 				_remeasureQueued = false;
 
-				if (!IsLoaded)
+				if (!IsLoaded || ActualWidth <= 0 || ActualHeight <= 0)
 					return;
 
-				// UpdateLayout throws COMException when the pane hosting the bar is being
-				// torn down; skipping leaves the bar in its previous, still-valid state
 				SafetyExtensions.IgnoreExceptions(() =>
 				{
-					// Reveal everything to measure the new content, then re-decide;
-					// no frame renders in between
-					VisualStateManager.GoToState(this, _stateNames[0], false);
-					UpdateLayout();
+					if (_currentStateRank != 0)
+						VisualStateManager.GoToState(this, _stateNames[0], false);
+
+					// Measure only the status bar. A label change should not lay out the file view.
+					RootGrid.Measure(new Size(ActualWidth, ActualHeight));
 					UpdateResponsiveState();
 				}, App.Logger);
 			});
