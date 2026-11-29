@@ -65,8 +65,8 @@ namespace Files.App.Helpers
 							break;
 					}
 
-					// Remaining idle pages move to the standby list so the process footprint shrinks immediately
-					if (Volatile.Read(ref trimRequested) == 0 &&
+					// Evicting live pages while a window is open makes the next interaction fault them back in.
+					if (App.AppModel?.IsMainWindowClosed == true && Volatile.Read(ref trimRequested) == 0 &&
 						Environment.TickCount64 - Interlocked.Read(ref lastActivityTicks) >= QuietWindowMs)
 					{
 						using var process = Process.GetCurrentProcess();

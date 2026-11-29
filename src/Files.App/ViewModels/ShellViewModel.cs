@@ -1154,25 +1154,22 @@ namespace Files.App.ViewModels
 
 							pendingSearchResults.Clear();
 
-							if (FilesAndFolders.IsGrouped || !FilesAndFolders.SequenceEqual(displayedFilesAndFolders, ReferenceEqualityComparer.Instance))
+							FilesAndFolders.BeginBulkOperation();
+							try
 							{
-								FilesAndFolders.BeginBulkOperation();
-								try
-								{
-									FilesAndFolders.Clear();
-									FilesAndFolders.AddRange(displayedFilesAndFolders);
-									FoldersCount = displayedFoldersCount;
-
-									if (folderSettings.DirectoryGroupOption != GroupOption.None)
-										OrderGroups();
-								}
-								finally
-								{
-									FilesAndFolders.EndBulkOperation();
-								}
-							}
-							else
+								FilesAndFolders.Clear();
+								FilesAndFolders.AddRange(displayedFilesAndFolders);
 								FoldersCount = displayedFoldersCount;
+
+								if (folderSettings.DirectoryGroupOption != GroupOption.None)
+									OrderGroups();
+							}
+							finally
+							{
+								// Trigger CollectionChanged with NotifyCollectionChangedAction.Reset
+								// once loading is completed so that UI can be updated
+								FilesAndFolders.EndBulkOperation();
+							}
 
 							UpdateEmptyTextType();
 							UpdateNetworkAvailabilityInfoBar();
@@ -2724,9 +2721,9 @@ namespace Files.App.ViewModels
 
 		private void CheckForSolutionFile()
 		{
-			SolutionFilePath = filesAndFolders.ToList().AsParallel()
-				.Where(item => FileExtensionHelpers.HasExtension(item.FileExtension, ".sln", ".slnx"))
-				.FirstOrDefault()?.ItemPath;
+			SolutionFilePath = filesAndFolders.ToList().FirstOrDefault(item =>
+				string.Equals(item.FileExtension, ".sln", StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(item.FileExtension, ".slnx", StringComparison.OrdinalIgnoreCase))?.ItemPath;
 		}
 
 		private async Task UpdateDesktopIniAsync(string directoryPath, CancellationToken cancellationToken)
