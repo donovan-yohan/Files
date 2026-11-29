@@ -1154,22 +1154,25 @@ namespace Files.App.ViewModels
 
 							pendingSearchResults.Clear();
 
-							FilesAndFolders.BeginBulkOperation();
-							try
+							if (FilesAndFolders.IsGrouped || !FilesAndFolders.SequenceEqual(displayedFilesAndFolders, ReferenceEqualityComparer.Instance))
 							{
-								FilesAndFolders.Clear();
-								FilesAndFolders.AddRange(displayedFilesAndFolders);
-								FoldersCount = displayedFoldersCount;
+								FilesAndFolders.BeginBulkOperation();
+								try
+								{
+									FilesAndFolders.Clear();
+									FilesAndFolders.AddRange(displayedFilesAndFolders);
+									FoldersCount = displayedFoldersCount;
 
-								if (folderSettings.DirectoryGroupOption != GroupOption.None)
-									OrderGroups();
+									if (folderSettings.DirectoryGroupOption != GroupOption.None)
+										OrderGroups();
+								}
+								finally
+								{
+									FilesAndFolders.EndBulkOperation();
+								}
 							}
-							finally
-							{
-								// Trigger CollectionChanged with NotifyCollectionChangedAction.Reset
-								// once loading is completed so that UI can be updated
-								FilesAndFolders.EndBulkOperation();
-							}
+							else
+								FoldersCount = displayedFoldersCount;
 
 							UpdateEmptyTextType();
 							UpdateNetworkAvailabilityInfoBar();
@@ -1428,6 +1431,9 @@ namespace Files.App.ViewModels
 		/// </summary>
 		public async Task ApplyCachedThumbnailOrPreloadedIconAsync(ListedItem item)
 		{
+			if (item.FileImage is not null)
+				return;
+
 			if (!item.IsFolder
 				&& FileExtensionHelpers.IsImageFile(item.FileExtension)
 				&& UserSettingsService.FoldersSettingsService.ShowThumbnails)
@@ -1495,7 +1501,9 @@ namespace Files.App.ViewModels
 							IconOptions.ReturnThumbnailOnly | IconOptions.ReturnOnlyIfCached);
 
 					cancellationToken.ThrowIfCancellationRequested();
-					loadNonCachedThumbnail = true;
+					// The uncached path supplies custom previews for Windows system fonts.
+					loadNonCachedThumbnail = result is null || (!item.IsFolder &&
+						FileExtensionHelpers.IsFontFile(item.FileExtension) && item.ItemPath is { } path && PathHelpers.IsInSystemFontsFolder(path));
 				}
 
 				// Skip the per-item icon fetch when the preloaded per-extension icon cannot differ from the final icon
@@ -2806,9 +2814,9 @@ namespace Files.App.ViewModels
 		public async Task<CloudDriveSyncStatus> CheckCloudDriveSyncStatusAsync(IStorageItem? item)
 		{
 			int? syncStatus = null;
-			if (item is BaseStorageFile file && file.Properties is not null)
+			if (item is BaseStorageFile { Properties: { } fileProperties })
 			{
-				var extraProperties = await FilesystemTasks.Wrap(() => file.Properties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus"]).AsTask());
+				var extraProperties = await FilesystemTasks.Wrap(() => fileProperties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus"]).AsTask());
 				if (extraProperties)
 				{
 					var properties = extraProperties.Result
@@ -2816,9 +2824,9 @@ namespace Files.App.ViewModels
 					syncStatus = (int?)(uint?)properties["System.FilePlaceholderStatus"];
 				}
 			}
-			else if (item is BaseStorageFolder folder && folder.Properties is not null)
+			else if (item is BaseStorageFolder { Properties: { } folderProperties })
 			{
-				var extraProperties = await FilesystemTasks.Wrap(() => folder.Properties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus", "System.FileOfflineAvailabilityStatus"]).AsTask());
+				var extraProperties = await FilesystemTasks.Wrap(() => folderProperties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus", "System.FileOfflineAvailabilityStatus"]).AsTask());
 				if (extraProperties)
 				{
 					var properties = extraProperties.Result
@@ -2838,11 +2846,11 @@ namespace Files.App.ViewModels
 
 		private async Task<FilesystemResult<IDictionary<string, object>>?> GetExtraProperties(IStorageItem matchingStorageItem)
 		{
-			if (matchingStorageItem is BaseStorageFile file && file.Properties != null)
-				return await FilesystemTasks.Wrap(() => file.Properties.RetrievePropertiesAsync((string[])["System.Image.Dimensions", "System.Media.Duration", "System.FileVersion"]).AsTask());
+			if (matchingStorageItem is BaseStorageFile { Properties: { } fileProperties })
+				return await FilesystemTasks.Wrap(() => fileProperties.RetrievePropertiesAsync((string[])["System.Image.Dimensions", "System.Media.Duration", "System.FileVersion"]).AsTask());
 
-			else if (matchingStorageItem is BaseStorageFolder folder && folder.Properties != null)
-				return await FilesystemTasks.Wrap(() => folder.Properties.RetrievePropertiesAsync((string[])["System.FreeSpace", "System.Capacity", "System.SFGAOFlags"]).AsTask());
+			else if (matchingStorageItem is BaseStorageFolder { Properties: { } folderProperties })
+				return await FilesystemTasks.Wrap(() => folderProperties.RetrievePropertiesAsync((string[])["System.FreeSpace", "System.Capacity", "System.SFGAOFlags"]).AsTask());
 
 			return null;
 		}
