@@ -85,8 +85,15 @@ namespace Files.App.Data.Items
 		{
 			get
 			{
-				if ((IsHeader || Path == "Home") && CaelestiaStyle.Current?.SectionIcon(Section) is { } sectionIcon)
-					return sectionIcon;
+				if (CaelestiaStyle.Current is { } style)
+				{
+					var styledIcon = IsHeader || Path == "Home"
+						? style.SectionIcon(Section)
+						: style.LocationIcon(Path, Section == SectionType.Pinned && !IsInvalid &&
+							Path is { } itemPath && System.IO.Path.IsPathRooted(itemPath) && !itemPath.EndsWith(ShellLibraryItem.EXTENSION, StringComparison.OrdinalIgnoreCase));
+					if (styledIcon is not null)
+						return styledIcon;
+				}
 
 				// CreateIconElement throws a catastrophic 0x8000FFFF on a null source, so wait for the icon to load before building one
 				if (icon is null)

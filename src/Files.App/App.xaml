@@ -22,6 +22,8 @@
 
 			<CornerRadius x:Key="GridViewThumbnailCornerRadius">2</CornerRadius>
 			<CornerRadius x:Key="DetailsLayoutThumbnailCornerRadius">2</CornerRadius>
+			<CornerRadius x:Key="App.Theme.Toolbar.CornerRadius">8</CornerRadius>
+			<Thickness x:Key="App.Theme.Toolbar.Margin">0,0,0,4</Thickness>
 
 			<!--  Workaround for https://github.com/files-community/Files/issues/13078  -->
 			<Style TargetType="FlyoutPresenter">
