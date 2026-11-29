@@ -362,7 +362,7 @@
 				<VisualState x:Name="PaneChromeFloating">
 					<VisualState.Setters>
 						<Setter Target="PaneBackground.Background" Value="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" />
-						<Setter Target="PaneColumnGrid.Margin" Value="8,0,2,8" />
+						<Setter Target="PaneColumnGrid.Margin" Value="{ThemeResource App.Theme.Sidebar.FloatingMargin}" />
 						<Setter Target="PaneColumnGrid.BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
 						<Setter Target="PaneColumnGrid.BorderThickness" Value="1" />
 						<Setter Target="PaneColumnGrid.CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />

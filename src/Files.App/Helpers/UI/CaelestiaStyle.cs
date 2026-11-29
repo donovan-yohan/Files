@@ -21,6 +21,18 @@ internal sealed class CaelestiaStyle
 	private static readonly AccessibilitySettings Accessibility = new();
 	private static readonly UISettings SystemSettings = new();
 	private static readonly FontFamily MaterialRounded = new("Material Symbols Rounded");
+	private static readonly Lazy<Dictionary<string, string>> LocationGlyphs = new(() => new(StringComparer.OrdinalIgnoreCase)
+	{
+		[Constants.UserEnvironmentPaths.DesktopPath] = "\uE30C",
+		[Constants.UserEnvironmentPaths.DownloadsPath] = "\uF090",
+		[System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyDocuments)] = "\uE873",
+		[System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyPictures)] = "\uE410",
+		[System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyMusic)] = "\uE405",
+		[System.Environment.GetFolderPath(System.Environment.SpecialFolder.MyVideos)] = "\uE04A",
+		[Constants.UserEnvironmentPaths.RecycleBinPath] = "\uE872",
+		[Constants.UserEnvironmentPaths.MyComputerPath] = "\uE30A",
+		[Constants.UserEnvironmentPaths.NetworkFolderPath] = "\uEB2F",
+	});
 
 	public static CaelestiaStyle? Current =>
 		Configuration.Value is { } style && !Accessibility.HighContrast ? style : null;
@@ -28,8 +40,10 @@ internal sealed class CaelestiaStyle
 	private readonly double cornerRadius;
 	private readonly double panelRadius;
 	private readonly double padding;
+	private readonly double surfaceInset;
 	private readonly double motionMilliseconds;
 	private readonly float overshoot;
+	private readonly float overshootAt;
 	private readonly bool roundedIcons;
 	private readonly Color accent;
 	private readonly Color onAccent;
@@ -45,8 +59,10 @@ internal sealed class CaelestiaStyle
 		cornerRadius = Number("cornerRadius", 10, 0, 16);
 		panelRadius = Number("panelRadius", 16, 0, 24);
 		padding = Number("padding", 8, 0, 18);
+		surfaceInset = Number("surfaceInset", 8, 0, 18);
 		motionMilliseconds = Number("motionMilliseconds", 220, 0, 420);
 		overshoot = (float)Number("overshoot", 0.018, 0, 0.045);
+		overshootAt = (float)Number("overshootAt", 0.72, 0.15, 0.85);
 		accent = ReadColor("accent", 0xffb0ca);
 		onAccent = ReadColor("onAccent", 0x541d34);
 		selected = ReadColor("selected", 0x5a3f48);
@@ -102,9 +118,29 @@ internal sealed class CaelestiaStyle
 		resources["GridViewThumbnailCornerRadius"] = new CornerRadius(cornerRadius / 2);
 		resources["DetailsLayoutThumbnailCornerRadius"] = new CornerRadius(cornerRadius / 2);
 		resources["TabViewItemHeaderIconMargin"] = new Thickness(padding, 0, padding / 2, 0);
-		resources["AccentFillColorDefaultBrush"] = new SolidColorBrush(accent);
-		resources["AccentTextFillColorPrimaryBrush"] = new SolidColorBrush(accent);
-		resources["TextOnAccentFillColorPrimaryBrush"] = new SolidColorBrush(onAccent);
+		resources["App.Theme.Toolbar.Margin"] = new Thickness(0, surfaceInset, 0, 4);
+		resources["App.Theme.Toolbar.CornerRadius"] = new CornerRadius(cornerRadius);
+		resources["App.Theme.Sidebar.FloatingMargin"] = new Thickness(8, surfaceInset, 2, 8);
+		var accentBrush = new SolidColorBrush(accent);
+		var onAccentBrush = new SolidColorBrush(onAccent);
+		resources["AccentFillColorDefaultBrush"] = accentBrush;
+		resources["AccentTextFillColorPrimaryBrush"] = accentBrush;
+		resources["TextOnAccentFillColorPrimaryBrush"] = onAccentBrush;
+		foreach (var state in new[] { "Checked", "Indeterminate" })
+		{
+			foreach (var interaction in new[] { "", "PointerOver", "Pressed" })
+			{
+				resources[$"CheckBoxCheckBackgroundFill{state}{interaction}"] = accentBrush;
+				resources[$"CheckBoxCheckBackgroundStroke{state}{interaction}"] = accentBrush;
+				resources[$"CheckBoxCheckGlyphForeground{state}{interaction}"] = onAccentBrush;
+			}
+		}
+		foreach (var view in new[] { "ListView", "GridView" })
+		{
+			resources[$"{view}ItemCheckBoxSelectedBrush"] = accentBrush;
+			resources[$"{view}ItemFocusVisualPrimaryBrush"] = accentBrush;
+			resources[$"{view}ItemFocusBorderBrush"] = accentBrush;
+		}
 		resources["SubtleFillColorSecondaryBrush"] = new SolidColorBrush(hover);
 		resources["SubtleFillColorTertiaryBrush"] = new SolidColorBrush(pressed);
 		resources["TabViewItemHeaderBackgroundSelected"] = new SolidColorBrush(selected);
@@ -146,8 +182,21 @@ internal sealed class CaelestiaStyle
 			_ => null,
 		};
 
-		return glyph is null ? null : new FontIcon { FontFamily = MaterialRounded, Glyph = glyph, FontSize = 18 };
+		return glyph is null ? null : CreateIcon(glyph);
 	}
+
+	public FontIcon? LocationIcon(string? path, bool isPinnedFolder)
+	{
+		if (!roundedIcons || string.IsNullOrEmpty(path))
+			return null;
+
+		if (LocationGlyphs.Value.TryGetValue(path.TrimEnd('\\', '/'), out var glyph))
+			return CreateIcon(glyph);
+
+		return isPinnedFolder ? CreateIcon("\uE2C7") : null;
+	}
+
+	private static FontIcon CreateIcon(string glyph) => new() { FontFamily = MaterialRounded, Glyph = glyph, FontSize = 18 };
 
 	public void AnimateEntrance(FrameworkElement element, float startingScale)
 	{
@@ -160,7 +209,7 @@ internal sealed class CaelestiaStyle
 		animation.Duration = TimeSpan.FromMilliseconds(motionMilliseconds);
 		animation.InsertKeyFrame(0, new Vector3(startingScale, startingScale, 1));
 		var peak = 1 + overshoot * (1 - startingScale) / 0.045f;
-		animation.InsertKeyFrame(0.72f, new Vector3(peak, peak, 1));
+		animation.InsertKeyFrame(overshootAt, new Vector3(peak, peak, 1));
 		animation.InsertKeyFrame(1, Vector3.One);
 		visual.StartAnimation("Scale", animation);
 	}
