@@ -250,6 +250,8 @@ namespace Files.App
 
 			_isWindowClosing = true;
 			AppModel.IsMainWindowClosed = true;
+			// A browsing trim may already have finished without evicting the active working set.
+			AppMemoryHelper.RequestTrim();
 			ClearServerWindowHandle();
 			Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().UnregisterKey();
 			ActiveSessionTracker.OnActivationChanged(false);

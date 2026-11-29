@@ -279,6 +279,10 @@ namespace Files.App.Views.Layouts
 		{
 			if (e.PropertyName == nameof(ILayoutSettingsService.ColumnsViewSize))
 			{
+				var newIconSize = LayoutSizeKindHelper.GetIconSize(FolderLayoutModes.ColumnView);
+				DeferItemIconReload(newIconSize != currentIconSize ? ReloadItemIconsAsync : null);
+				currentIconSize = newIconSize;
+
 				// Get current scroll position
 				var previousOffset = ContentScroller?.VerticalOffset;
 
@@ -290,18 +294,10 @@ namespace Files.App.Views.Layouts
 
 				// Restore correct scroll position
 				ContentScroller?.ChangeView(null, previousOffset, null);
-
-				// Check if icons need to be reloaded
-				var newIconSize = LayoutSizeKindHelper.GetIconSize(FolderLayoutModes.ColumnView);
-				if (newIconSize != currentIconSize)
-				{
-					currentIconSize = newIconSize;
-					_ = ReloadItemIconsAsync();
-				}
 			}
 		}
 
-		private async Task ReloadItemIconsAsync()
+		private async Task ReloadItemIconsAsync(CancellationToken cancellationToken)
 		{
 			if (ParentShellPageInstance is not { } parentShellPage)
 				return;
@@ -311,6 +307,9 @@ namespace Files.App.Views.Layouts
 			var filesAndFolders = shellViewModel.FilesAndFolders.ToList();
 			foreach (ListedItem listedItem in filesAndFolders)
 			{
+				if (cancellationToken.IsCancellationRequested)
+					return;
+
 				listedItem.ItemPropertiesInitialized = false;
 				if (FileList.ContainerFromItem(listedItem) is not null)
 					await shellViewModel.LoadExtendedItemPropertiesAsync(listedItem);

@@ -638,59 +638,20 @@ namespace Files.App.Views.Shells
 
 		public virtual void Back_Click()
 		{
-			var previousPageContent = ItemDisplay.BackStack[ItemDisplay.BackStack.Count - 1];
-			HandleBackForwardRequest(previousPageContent);
+			if (!ItemDisplay.CanGoBack)
+				return;
 
-			if (ItemDisplay.CanGoBack)
-				ItemDisplay.GoBack();
+			HandleBackForwardRequest(ItemDisplay.BackStack);
+			ItemDisplay.GoBack();
 		}
 
 		public virtual void Forward_Click()
 		{
-			var incomingPageContent = ItemDisplay.ForwardStack[ItemDisplay.ForwardStack.Count - 1];
-			HandleBackForwardRequest(incomingPageContent);
+			if (!ItemDisplay.CanGoForward)
+				return;
 
-			if (ItemDisplay.CanGoForward)
-				ItemDisplay.GoForward();
-		}
-
-		public void ResetNavigationStackLayoutMode()
-		{
-			foreach (PageStackEntry entry in ItemDisplay.BackStack.ToList())
-			{
-				if (entry.Parameter is NavigationArguments args &&
-					args.NavPathParam is not null and not "Home" &&
-					args.NavPathParam is not null and not "ReleaseNotes" &&
-					args.NavPathParam is not null and not "Settings")
-				{
-					var correctPageType = FolderSettings.GetLayoutType(args.NavPathParam, false);
-					if (!entry.SourcePageType.Equals(correctPageType))
-					{
-						int index = ItemDisplay.BackStack.IndexOf(entry);
-						var newEntry = new PageStackEntry(correctPageType, entry.Parameter, entry.NavigationTransitionInfo);
-						ItemDisplay.BackStack.RemoveAt(index);
-						ItemDisplay.BackStack.Insert(index, newEntry);
-					}
-				}
-			}
-
-			foreach (PageStackEntry entry in ItemDisplay.ForwardStack.ToList())
-			{
-				if (entry.Parameter is NavigationArguments args &&
-					args.NavPathParam is not null and not "Home" &&
-					args.NavPathParam is not null and not "ReleaseNotes" &&
-					args.NavPathParam is not null and not "Settings")
-				{
-					var correctPageType = FolderSettings.GetLayoutType(args.NavPathParam, false);
-					if (!entry.SourcePageType.Equals(correctPageType))
-					{
-						int index = ItemDisplay.ForwardStack.IndexOf(entry);
-						var newEntry = new PageStackEntry(correctPageType, entry.Parameter, entry.NavigationTransitionInfo);
-						ItemDisplay.ForwardStack.RemoveAt(index);
-						ItemDisplay.ForwardStack.Insert(index, newEntry);
-					}
-				}
-			}
+			HandleBackForwardRequest(ItemDisplay.ForwardStack);
+			ItemDisplay.GoForward();
 		}
 
 		public void RemoveLastPageFromBackStack()
@@ -871,8 +832,10 @@ namespace Files.App.Views.Shells
 			return contentDialog;
 		}
 
-		private void HandleBackForwardRequest(PageStackEntry pageContent)
+		private void HandleBackForwardRequest(IList<PageStackEntry> navigationStack)
 		{
+			var index = navigationStack.Count - 1;
+			var pageContent = navigationStack[index];
 			var incomingPageNavPath = pageContent.Parameter as NavigationArguments;
 			if (incomingPageNavPath is not null)
 				incomingPageNavPath.IsLayoutSwitch = false;
@@ -885,7 +848,18 @@ namespace Files.App.Views.Shells
 				var path = navigationArguments.IsSearchResultPage
 					? navigationArguments.SearchPathParam
 					: navigationArguments.NavPathParam;
-				InstanceViewModel.FolderSettings.GetLayoutType(path);
+				var layoutType = InstanceViewModel.FolderSettings.GetLayoutType(path);
+
+				// Resolve the view of the folder being opened instead of walking the history on every zoom step.
+				if (!navigationArguments.IsSearchResultPage &&
+					path is not null and not "Home" and not "ReleaseNotes" and not "Settings" &&
+					!path.StartsWith("tag:", StringComparison.Ordinal) &&
+					pageContent.SourcePageType != layoutType)
+				{
+					pageContent = new PageStackEntry(layoutType, navigationArguments, pageContent.NavigationTransitionInfo);
+					navigationStack.RemoveAt(index);
+					navigationStack.Insert(index, pageContent);
+				}
 			}
 
 			SelectSidebarItemFromPath(pageContent.SourcePageType);

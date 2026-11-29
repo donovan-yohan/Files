@@ -1428,6 +1428,9 @@ namespace Files.App.ViewModels
 		/// </summary>
 		public async Task ApplyCachedThumbnailOrPreloadedIconAsync(ListedItem item)
 		{
+			if (item.FileImage is not null)
+				return;
+
 			if (!item.IsFolder
 				&& FileExtensionHelpers.IsImageFile(item.FileExtension)
 				&& UserSettingsService.FoldersSettingsService.ShowThumbnails)
@@ -1474,9 +1477,10 @@ namespace Files.App.ViewModels
 		private uint GetPreloadIconSize()
 			=> LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 
-		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true)
+		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true, bool reuseCachedThumbnail = false)
 		{
 			var loadNonCachedThumbnail = false;
+			var foundCachedThumbnail = false;
 			var thumbnailSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 			var returnIconOnly = UserSettingsService.FoldersSettingsService.ShowThumbnails == false || thumbnailSize < 48;
 
@@ -1495,7 +1499,10 @@ namespace Files.App.ViewModels
 							IconOptions.ReturnThumbnailOnly | IconOptions.ReturnOnlyIfCached);
 
 					cancellationToken.ThrowIfCancellationRequested();
-					loadNonCachedThumbnail = true;
+					foundCachedThumbnail = result is not null;
+					// The uncached path supplies custom previews for Windows system fonts.
+					loadNonCachedThumbnail = !reuseCachedThumbnail || !foundCachedThumbnail || (!item.IsFolder &&
+						FileExtensionHelpers.IsFontFile(item.FileExtension) && item.ItemPath is { } path && PathHelpers.IsInSystemFontsFolder(path));
 				}
 
 				// Skip the per-item icon fetch when the preloaded per-extension icon cannot differ from the final icon
@@ -1553,6 +1560,8 @@ namespace Files.App.ViewModels
 						var image = await result.ToBitmapAsync();
 						if (image is not null)
 							item.FileImage = image;
+						else if (foundCachedThumbnail)
+							loadNonCachedThumbnail = true;
 					}
 
 					if (iconOverlay is not null)
@@ -1704,7 +1713,7 @@ namespace Files.App.ViewModels
 
 		// This works for recycle bin as well as GetFileFromPathAsync/GetFolderFromPathAsync work
 		// for file inside the recycle bin (but not on the recycle bin folder itself)
-		public async Task LoadExtendedItemPropertiesAsync(ListedItem item)
+		public async Task LoadExtendedItemPropertiesAsync(ListedItem item, bool refreshThumbnail = false)
 		{
 			if (item is null)
 				return;
@@ -1748,7 +1757,7 @@ namespace Files.App.ViewModels
 					}
 
 					token.ThrowIfCancellationRequested();
-					await LoadThumbnailAsync(item, token);
+					await LoadThumbnailAsync(item, token, reuseCachedThumbnail: !refreshThumbnail);
 
 					var isItemNetwork = await DriveHelpers.IsNetworkStorageItemAsync(item.GetRequiredPath());
 
@@ -2716,9 +2725,9 @@ namespace Files.App.ViewModels
 
 		private void CheckForSolutionFile()
 		{
-			SolutionFilePath = filesAndFolders.ToList().AsParallel()
-				.Where(item => FileExtensionHelpers.HasExtension(item.FileExtension, ".sln", ".slnx"))
-				.FirstOrDefault()?.ItemPath;
+			SolutionFilePath = filesAndFolders.ToList().FirstOrDefault(item =>
+				string.Equals(item.FileExtension, ".sln", StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(item.FileExtension, ".slnx", StringComparison.OrdinalIgnoreCase))?.ItemPath;
 		}
 
 		private async Task UpdateDesktopIniAsync(string directoryPath, CancellationToken cancellationToken)
@@ -2806,9 +2815,9 @@ namespace Files.App.ViewModels
 		public async Task<CloudDriveSyncStatus> CheckCloudDriveSyncStatusAsync(IStorageItem? item)
 		{
 			int? syncStatus = null;
-			if (item is BaseStorageFile file && file.Properties is not null)
+			if (item is BaseStorageFile { Properties: { } fileProperties })
 			{
-				var extraProperties = await FilesystemTasks.Wrap(() => file.Properties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus"]).AsTask());
+				var extraProperties = await FilesystemTasks.Wrap(() => fileProperties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus"]).AsTask());
 				if (extraProperties)
 				{
 					var properties = extraProperties.Result
@@ -2816,9 +2825,9 @@ namespace Files.App.ViewModels
 					syncStatus = (int?)(uint?)properties["System.FilePlaceholderStatus"];
 				}
 			}
-			else if (item is BaseStorageFolder folder && folder.Properties is not null)
+			else if (item is BaseStorageFolder { Properties: { } folderProperties })
 			{
-				var extraProperties = await FilesystemTasks.Wrap(() => folder.Properties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus", "System.FileOfflineAvailabilityStatus"]).AsTask());
+				var extraProperties = await FilesystemTasks.Wrap(() => folderProperties.RetrievePropertiesAsync((string[])["System.FilePlaceholderStatus", "System.FileOfflineAvailabilityStatus"]).AsTask());
 				if (extraProperties)
 				{
 					var properties = extraProperties.Result
@@ -2838,11 +2847,11 @@ namespace Files.App.ViewModels
 
 		private async Task<FilesystemResult<IDictionary<string, object>>?> GetExtraProperties(IStorageItem matchingStorageItem)
 		{
-			if (matchingStorageItem is BaseStorageFile file && file.Properties != null)
-				return await FilesystemTasks.Wrap(() => file.Properties.RetrievePropertiesAsync((string[])["System.Image.Dimensions", "System.Media.Duration", "System.FileVersion"]).AsTask());
+			if (matchingStorageItem is BaseStorageFile { Properties: { } fileProperties })
+				return await FilesystemTasks.Wrap(() => fileProperties.RetrievePropertiesAsync((string[])["System.Image.Dimensions", "System.Media.Duration", "System.FileVersion"]).AsTask());
 
-			else if (matchingStorageItem is BaseStorageFolder folder && folder.Properties != null)
-				return await FilesystemTasks.Wrap(() => folder.Properties.RetrievePropertiesAsync((string[])["System.FreeSpace", "System.Capacity", "System.SFGAOFlags"]).AsTask());
+			else if (matchingStorageItem is BaseStorageFolder { Properties: { } folderProperties })
+				return await FilesystemTasks.Wrap(() => folderProperties.RetrievePropertiesAsync((string[])["System.FreeSpace", "System.Capacity", "System.SFGAOFlags"]).AsTask());
 
 			return null;
 		}

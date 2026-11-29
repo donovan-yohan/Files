@@ -3,6 +3,7 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
 using WinRT;
 
 namespace Files.App.UserControls
@@ -29,7 +30,9 @@ namespace Files.App.UserControls
 		private double _lastEncodingWidth = 90d;
 		private double _lastEncodingIconWidth = 32d;
 
+		private bool _remeasurePending;
 		private bool _remeasureQueued;
+		private bool CanRemeasure => IsLoaded && Visibility == Visibility.Visible && ActualWidth > 0 && ActualHeight > 0;
 
 		public ICommandManager Commands { get; } = Ioc.Default.GetRequiredService<ICommandManager>();
 
@@ -65,6 +68,9 @@ namespace Files.App.UserControls
 		public StatusBar()
 		{
 			InitializeComponent();
+			Loaded += (_, _) => QueueRemeasure();
+			Unloaded += (_, _) => _remeasurePending = false;
+			RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => TryQueueRemeasure());
 		}
 
 		public Visibility ToVisibility(bool value)
@@ -80,7 +86,12 @@ namespace Files.App.UserControls
 			=> ToVisibility(isZipEncodingSelectorVisible && (showOpenInIDEButton || gitBranchDisplayName is not null));
 
 		private void Content_SizeChanged(object sender, SizeChangedEventArgs e)
-			=> UpdateResponsiveState();
+		{
+			if (_remeasurePending)
+				TryQueueRemeasure();
+			else if (CanRemeasure)
+				UpdateResponsiveState();
+		}
 
 		private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
 		{
@@ -99,7 +110,13 @@ namespace Files.App.UserControls
 
 		private void QueueRemeasure()
 		{
-			if (_remeasureQueued)
+			_remeasurePending = true;
+			TryQueueRemeasure();
+		}
+
+		private void TryQueueRemeasure()
+		{
+			if (!_remeasurePending || _remeasureQueued || !CanRemeasure)
 				return;
 
 			_remeasureQueued = true;
@@ -109,24 +126,28 @@ namespace Files.App.UserControls
 			{
 				_remeasureQueued = false;
 
-				if (!IsLoaded)
+				// The bar may have collapsed since this callback was queued. Retry on layout or visibility change.
+				if (!_remeasurePending || !CanRemeasure)
 					return;
 
-				// UpdateLayout throws COMException when the pane hosting the bar is being
-				// torn down; skipping leaves the bar in its previous, still-valid state
+				_remeasurePending = false;
 				SafetyExtensions.IgnoreExceptions(() =>
 				{
-					// Reveal everything to measure the new content, then re-decide;
-					// no frame renders in between
-					VisualStateManager.GoToState(this, _stateNames[0], false);
-					UpdateLayout();
+					if (_currentStateRank != 0)
+						VisualStateManager.GoToState(this, _stateNames[0], false);
+
+					// Measure only the status bar. A label change should not lay out the file view.
+					RootGrid.Measure(new Size(ActualWidth, ActualHeight));
 					UpdateResponsiveState();
 				}, App.Logger);
 			});
 
 			// TryEnqueue returns false once the dispatcher shuts down at app close
 			if (!enqueued)
+			{
+				_remeasurePending = false;
 				_remeasureQueued = false;
+			}
 		}
 
 		private void UpdateResponsiveState()

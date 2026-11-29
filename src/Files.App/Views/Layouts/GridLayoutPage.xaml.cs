@@ -47,7 +47,7 @@ namespace Files.App.Views.Layouts
 		/// size changes, even if the layout size changes (since some layout sizes share the same icon size).
 		/// </summary>
 		private uint currentIconSize;
-		private (FolderLayoutModes? Layout, ListViewSizeKind List, CardsViewSizeKind Cards, GridViewSizeKind Grid)? itemContainerLayout;
+		private (FolderLayoutModes? Mode, int Size)? itemContainerLayout;
 
 		private volatile bool shouldSetVerticalScrollMode;
 
@@ -242,14 +242,13 @@ namespace Files.App.Views.Layouts
 			folderSettings.LayoutModeChangeRequested += FolderSettings_LayoutModeChangeRequested;
 			UserSettingsService.LayoutSettingsService.PropertyChanged += LayoutSettingsService_PropertyChanged;
 
-			// Set ItemTemplate
+			var parameters = (NavigationArguments)eventArgs.Parameter;
+			if (parameters.IsLayoutSwitch)
+				DeferItemIconReload(ReloadItemIconsAsync);
+
 			SetItemTemplate();
 			SetItemContainerStyle();
 			FileList.ItemsSource ??= shellViewModel.FilesAndFolders;
-
-			var parameters = (NavigationArguments)eventArgs.Parameter;
-			if (parameters.IsLayoutSwitch)
-				_ = ReloadItemIconsAsync();
 		}
 
 		protected override void OnNavigatingFrom(NavigatingCancelEventArgs e)
@@ -274,35 +273,32 @@ namespace Files.App.Views.Layouts
 
 		private void LayoutSettingsService_PropertyChanged(object? sender, PropertyChangedEventArgs e)
 		{
-			// Get current scroll position
+			var activeSizeProperty = FolderSettings?.LayoutMode switch
+			{
+				FolderLayoutModes.ListView => nameof(ILayoutSettingsService.ListViewSize),
+				FolderLayoutModes.CardsView => nameof(ILayoutSettingsService.CardsViewSize),
+				FolderLayoutModes.GridView => nameof(ILayoutSettingsService.GridViewSize),
+				_ => null,
+			};
+
+			if (activeSizeProperty is null || e.PropertyName != activeSizeProperty)
+				return;
+
 			var previousHorizontalOffset = ContentScroller?.HorizontalOffset;
 			var previousVerticalOffset = ContentScroller?.VerticalOffset;
 
-			if (e.PropertyName == nameof(ILayoutSettingsService.ListViewSize))
+			DeferIconSizeChange();
+			if (activeSizeProperty == nameof(ILayoutSettingsService.ListViewSize))
 			{
 				NotifyPropertyChanged(nameof(RowHeightListView));
 				NotifyPropertyChanged(nameof(IconBoxSizeListView));
-
-				// Update the container style to match the item size
-				SetItemContainerStyle();
-				FolderSettings_IconSizeChanged();
 			}
-			if (e.PropertyName == nameof(ILayoutSettingsService.CardsViewSize))
-			{
-				// Update the container style to match the item size
-				SetItemContainerStyle();
-				FolderSettings_IconSizeChanged();
-			}
-			if (e.PropertyName == nameof(ILayoutSettingsService.GridViewSize))
+			else if (activeSizeProperty == nameof(ILayoutSettingsService.GridViewSize))
 			{
 				NotifyPropertyChanged(nameof(GridViewIconSize));
-
-				// Update the container style to match the item size
-				SetItemContainerStyle();
-				FolderSettings_IconSizeChanged();
 			}
 
-			// Restore correct scroll position
+			SetItemContainerStyle();
 			ContentScroller?.ChangeView(previousHorizontalOffset, previousVerticalOffset, null);
 		}
 
@@ -319,9 +315,9 @@ namespace Files.App.Views.Layouts
 				var preservedSelection = SelectedItems?.ToList();
 
 				// Set ItemTemplate
+				DeferIconSizeChange();
 				SetItemTemplate();
 				SetItemContainerStyle();
-				FolderSettings_IconSizeChanged();
 
 				if (preservedSelection is { Count: > 0 })
 				{
@@ -375,11 +371,19 @@ namespace Files.App.Views.Layouts
 
 		private void SetItemContainerStyle()
 		{
-			var layout = (FolderSettings?.LayoutMode, LayoutSettingsService.ListViewSize, LayoutSettingsService.CardsViewSize, LayoutSettingsService.GridViewSize);
+			var layoutMode = FolderSettings?.LayoutMode;
+			var size = layoutMode switch
+			{
+				FolderLayoutModes.ListView => (int)LayoutSettingsService.ListViewSize,
+				FolderLayoutModes.CardsView => (int)LayoutSettingsService.CardsViewSize,
+				FolderLayoutModes.GridView => (int)LayoutSettingsService.GridViewSize,
+				_ => 0,
+			};
+			var layout = (layoutMode, size);
 			if (itemContainerLayout == layout)
 				return;
 
-			if (FolderSettings?.LayoutMode == FolderLayoutModes.CardsView || FolderSettings?.LayoutMode == FolderLayoutModes.GridView)
+			if (layoutMode is FolderLayoutModes.CardsView or FolderLayoutModes.GridView)
 			{
 				// Toggle style to force item size to update
 				FileList.ItemContainerStyle = LocalListItemContainerStyle;
@@ -387,7 +391,7 @@ namespace Files.App.Views.Layouts
 				// Set correct style
 				FileList.ItemContainerStyle = LocalRegularItemContainerStyle;
 			}
-			else if (FolderSettings?.LayoutMode == FolderLayoutModes.ListView)
+			else if (layoutMode == FolderLayoutModes.ListView)
 			{
 				if (UserSettingsService.LayoutSettingsService.ListViewSize == ListViewSizeKind.Compact)
 				{
@@ -665,21 +669,17 @@ namespace Files.App.Views.Layouts
 		protected override bool CanGetItemFromElement(object element)
 			=> element is GridViewItem;
 
-		private void FolderSettings_IconSizeChanged()
+		private void DeferIconSizeChange()
 		{
 			var folderSettings = FolderSettings
 				?? throw new InvalidOperationException("The grid layout does not have folder settings.");
 
-			// Check if icons need to be reloaded
 			var newIconSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
-			if (newIconSize != currentIconSize)
-			{
-				currentIconSize = newIconSize;
-				_ = ReloadItemIconsAsync();
-			}
+			DeferItemIconReload(newIconSize != currentIconSize ? ReloadItemIconsAsync : null);
+			currentIconSize = newIconSize;
 		}
 
-		private async Task ReloadItemIconsAsync()
+		private async Task ReloadItemIconsAsync(CancellationToken cancellationToken)
 		{
 			if (ParentShellPageInstance is not { } parentShellPage)
 				return;
@@ -689,12 +689,15 @@ namespace Files.App.Views.Layouts
 			var filesAndFolders = shellViewModel.FilesAndFolders.ToList();
 			foreach (ListedItem listedItem in filesAndFolders)
 			{
+				if (cancellationToken.IsCancellationRequested)
+					return;
+
 				listedItem.ItemPropertiesInitialized = false;
 				if (FileList.ContainerFromItem(listedItem) is not null)
 					await shellViewModel.LoadExtendedItemPropertiesAsync(listedItem);
 			}
 
-			if (shellViewModel.EnabledGitProperties is not GitProperties.None)
+			if (!cancellationToken.IsCancellationRequested && shellViewModel.EnabledGitProperties is not GitProperties.None)
 			{
 				await Task.WhenAll(filesAndFolders.Select(item =>
 				{
