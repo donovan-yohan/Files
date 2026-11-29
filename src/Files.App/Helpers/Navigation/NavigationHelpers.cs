@@ -297,7 +297,7 @@ namespace Files.App.Helpers
 		}
 
 		[DynamicWindowsRuntimeCast(typeof(ImageIconSource))]
-		public static async Task<(string? tabLocationHeader, IconSource tabIcon, string toolTipText)> GetSelectedTabInfoAsync(string currentPath)
+		public static async Task<(string? tabLocationHeader, IconSource tabIcon, string toolTipText)> GetSelectedTabInfoAsync(string currentPath, bool loadShellIcon = true)
 		{
 			string? tabLocationHeader;
 			IconSource iconSource = new ImageIconSource();
@@ -375,7 +375,7 @@ namespace Files.App.Helpers
 				}
 			}
 
-			if (iconSource is ImageIconSource imageIcon && imageIcon.ImageSource is null)
+			if (loadShellIcon && iconSource is ImageIconSource imageIcon && imageIcon.ImageSource is null)
 			{
 				var result = await FileThumbnailHelper.GetIconAsync(
 					currentPath,
@@ -399,15 +399,15 @@ namespace Files.App.Helpers
 				{
 					if (!string.IsNullOrEmpty(paneArgs.LeftPaneNavPathParam) && !string.IsNullOrEmpty(paneArgs.RightPaneNavPathParam))
 					{
-						var leftTabInfo = await GetSelectedTabInfoAsync(paneArgs.LeftPaneNavPathParam);
-						var rightTabInfo = await GetSelectedTabInfoAsync(paneArgs.RightPaneNavPathParam);
+						var leftTabInfo = await GetSelectedTabInfoAsync(paneArgs.LeftPaneNavPathParam, loadShellIcon: false);
+						var rightTabInfo = await GetSelectedTabInfoAsync(paneArgs.RightPaneNavPathParam, loadShellIcon: false);
 						windowTitle = $"{leftTabInfo.tabLocationHeader} | {rightTabInfo.tabLocationHeader}";
 					}
 					else
-						(windowTitle, _, _) = await GetSelectedTabInfoAsync(paneArgs.LeftPaneNavPathParam ?? string.Empty);
+						(windowTitle, _, _) = await GetSelectedTabInfoAsync(paneArgs.LeftPaneNavPathParam ?? string.Empty, loadShellIcon: false);
 				}
 				else if (navigationArg is string pathArgs)
-					(windowTitle, _, _) = await GetSelectedTabInfoAsync(pathArgs);
+					(windowTitle, _, _) = await GetSelectedTabInfoAsync(pathArgs, loadShellIcon: false);
 
 				if (navigationArg == MainPageViewModel.SelectedTabItem?.NavigationParameter?.NavigationParameter)
 					MainWindow.Instance.AppWindow.Title = $"{windowTitle} - Files";
@@ -681,12 +681,12 @@ namespace Files.App.Helpers
 				if (associatedInstance.ShellViewModel is not null)
 				{
 					opened = await associatedInstance.ShellViewModel.GetFolderWithPathFromPathAsync(path)
-						.OnSuccess(async (childFolder) =>
+						.OnSuccess(childFolder =>
 						{
 							var folder = childFolder!;
 							// Add location to Recent Items List.
 							// File.Exists distinguishes an archive root (real file on disk) from an inner path like "archive.zip\sub".
-							await STATask.RunPooled(() =>
+							_ = STATask.RunPooled(() =>
 							{
 								if (folder.Item is SystemStorageFolder ||
 									(folder.Item is ZipStorageFolder && File.Exists(folder.Path)))

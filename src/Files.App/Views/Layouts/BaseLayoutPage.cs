@@ -203,38 +203,18 @@ namespace Files.App.Views.Layouts
 				if (value != string.Empty)
 				{
 					var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
-					ListedItem? jumpedToItem = null;
-					ListedItem? previouslySelectedItem = IsItemSelected ? SelectedItem : null;
+					var items = shellViewModel.FilesAndFolders.ToList();
+					var selectedIndex = IsItemSelected && SelectedItem is { } selected
+						? items.FindIndex(item => ReferenceEquals(item, selected)) : -1;
+					// A single character cycles past the selection. A longer prefix can still match it.
+					var startIndex = selectedIndex < 0 ? 0 : selectedIndex + (value.Length == 1 ? 1 : 0);
+					var matchIndex = items.FindIndex(startIndex, MatchesPrefix);
+					if (matchIndex < 0 && startIndex > 0)
+						matchIndex = items.FindIndex(0, startIndex, MatchesPrefix);
 
-					// Select first matching item after currently selected item
-					if (previouslySelectedItem is not null)
+					if (matchIndex >= 0)
 					{
-						// Use FilesAndFolders because only displayed entries should be jumped to
-						IEnumerable<ListedItem> candidateItems = shellViewModel.FilesAndFolders.ToList()
-							.SkipWhile(x => x != previouslySelectedItem)
-							.Skip(value.Length == 1 ? 1 : 0) // User is trying to cycle through items starting with the same letter
-							.Where(f =>
-							{
-								var name = f.Name ?? throw new InvalidOperationException("A listed item does not have a name.");
-								return name.Length >= value.Length && string.Equals(name.Substring(0, value.Length), value, StringComparison.OrdinalIgnoreCase);
-							});
-						jumpedToItem = candidateItems.FirstOrDefault();
-					}
-
-					if (jumpedToItem is null)
-					{
-						// Use FilesAndFolders because only displayed entries should be jumped to
-						IEnumerable<ListedItem> candidateItems = shellViewModel.FilesAndFolders.ToList()
-							.Where(f =>
-							{
-								var name = f.Name ?? throw new InvalidOperationException("A listed item does not have a name.");
-								return name.Length >= value.Length && string.Equals(name.Substring(0, value.Length), value, StringComparison.OrdinalIgnoreCase);
-							});
-						jumpedToItem = candidateItems.FirstOrDefault();
-					}
-
-					if (jumpedToItem is not null)
-					{
+						var jumpedToItem = items[matchIndex];
 						ItemManipulationModel.SetSelectedItem(jumpedToItem);
 						ItemManipulationModel.ScrollIntoView(jumpedToItem);
 						ItemManipulationModel.FocusSelectedItems();
@@ -242,6 +222,12 @@ namespace Files.App.Views.Layouts
 
 					// Restart the timer
 					JumpTimer.Start();
+
+					bool MatchesPrefix(ListedItem item)
+					{
+						var name = item.Name ?? throw new InvalidOperationException("A listed item does not have a name.");
+						return name.StartsWith(value, StringComparison.OrdinalIgnoreCase);
+					}
 				}
 
 				jumpString = value;
