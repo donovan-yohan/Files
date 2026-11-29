@@ -1477,9 +1477,10 @@ namespace Files.App.ViewModels
 		private uint GetPreloadIconSize()
 			=> LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 
-		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true)
+		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true, bool reuseCachedThumbnail = false)
 		{
 			var loadNonCachedThumbnail = false;
+			var foundCachedThumbnail = false;
 			var thumbnailSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 			var returnIconOnly = UserSettingsService.FoldersSettingsService.ShowThumbnails == false || thumbnailSize < 48;
 
@@ -1498,8 +1499,9 @@ namespace Files.App.ViewModels
 							IconOptions.ReturnThumbnailOnly | IconOptions.ReturnOnlyIfCached);
 
 					cancellationToken.ThrowIfCancellationRequested();
+					foundCachedThumbnail = result is not null;
 					// The uncached path supplies custom previews for Windows system fonts.
-					loadNonCachedThumbnail = result is null || (!item.IsFolder &&
+					loadNonCachedThumbnail = !reuseCachedThumbnail || !foundCachedThumbnail || (!item.IsFolder &&
 						FileExtensionHelpers.IsFontFile(item.FileExtension) && item.ItemPath is { } path && PathHelpers.IsInSystemFontsFolder(path));
 				}
 
@@ -1558,6 +1560,8 @@ namespace Files.App.ViewModels
 						var image = await result.ToBitmapAsync();
 						if (image is not null)
 							item.FileImage = image;
+						else if (foundCachedThumbnail)
+							loadNonCachedThumbnail = true;
 					}
 
 					if (iconOverlay is not null)
@@ -1709,7 +1713,7 @@ namespace Files.App.ViewModels
 
 		// This works for recycle bin as well as GetFileFromPathAsync/GetFolderFromPathAsync work
 		// for file inside the recycle bin (but not on the recycle bin folder itself)
-		public async Task LoadExtendedItemPropertiesAsync(ListedItem item)
+		public async Task LoadExtendedItemPropertiesAsync(ListedItem item, bool refreshThumbnail = false)
 		{
 			if (item is null)
 				return;
@@ -1753,7 +1757,7 @@ namespace Files.App.ViewModels
 					}
 
 					token.ThrowIfCancellationRequested();
-					await LoadThumbnailAsync(item, token);
+					await LoadThumbnailAsync(item, token, reuseCachedThumbnail: !refreshThumbnail);
 
 					var isItemNetwork = await DriveHelpers.IsNetworkStorageItemAsync(item.GetRequiredPath());
 
