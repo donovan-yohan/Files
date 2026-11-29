@@ -13,8 +13,8 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 35
     env:
-      SOURCE_SHA: e6ce2613eaf465547a4cc09b3124321401402945
-      SOURCE_TREE: 30cb914ba42235810a2625ae9327e43776170353
+      SOURCE_SHA: 5543ff33d4740e7174f5a6353d4692a68c0660dc
+      SOURCE_TREE: 14e2a3c5ec26d9fa6580d430f23f75fd9ebf90e4
     steps:
       - uses: actions/checkout@v6
         with:
