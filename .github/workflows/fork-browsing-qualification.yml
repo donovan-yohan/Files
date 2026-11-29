@@ -1,0 +1,115 @@
+name: Fork browsing Windows qualification
+
+on:
+  push:
+    branches: [qa/daily-browsing-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  interaction:
+    if: github.repository == 'donovan-yohan/Files'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 35
+    env:
+      SOURCE_SHA: e6ce2613eaf465547a4cc09b3124321401402945
+      SOURCE_TREE: 30cb914ba42235810a2625ae9327e43776170353
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v3
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build, package and sign the pinned source for this runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD) -ne $env:SOURCE_SHA -or (git rev-parse 'HEAD^{tree}') -ne $env:SOURCE_TREE) {
+            throw 'The source does not match the expected commit and tree.'
+          }
+          if (git status --porcelain=v1) { throw 'The pinned source checkout is not clean.' }
+          Write-Host "Source $env:SOURCE_SHA ($env:SOURCE_TREE)"
+          $out = Join-Path $env:RUNNER_TEMP 'files-browsing-qualification'
+          New-Item -ItemType Directory $out | Out-Null
+          "FILES_QA_OUTPUT=$out" >> $env:GITHUB_ENV
+          $packages = Join-Path $out 'packages'
+          $cert = Join-Path $out 'test-signing.pfx'
+          msbuild Files.slnx -t:Restore -p:Platform=x64 -p:Configuration=Release -p:PublishReadyToRun=true -v:quiet
+          ./.github/scripts/Generate-SelfCertPfx.ps1 -Destination $cert
+          $buildArgs = @(
+            '-warnaserror', '-warnnotaserror:CS0612,CS0618,CS0672,IL2104',
+            'src/Files.App/Files.App.csproj', '-t:Build', '-p:Configuration=Release', '-p:Platform=x64',
+            '-p:AppxBundlePlatforms=x64', '-p:AppxBundle=Always', '-p:GenerateAppxPackageOnBuild=true',
+            '-p:UapAppxPackageBuildMode=SideloadOnly', "-p:AppxPackageDir=$packages\",
+            '-p:AppxPackageSigningEnabled=true', "-p:PackageCertificateKeyFile=$cert",
+            '-p:PackageCertificatePassword=', '-p:PackageCertificateThumbprint=', '-v:quiet'
+          )
+          msbuild @buildArgs
+          msbuild tests/Files.InteractionTests/Files.InteractionTests.csproj -t:Build -p:Configuration=Release -p:Platform=x64 -v:quiet
+      - name: Install only into the disposable GitHub Windows runner
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = Join-Path $env:FILES_QA_OUTPUT 'test-signing.pfx'
+          Import-PfxCertificate -FilePath $cert -CertStoreLocation Cert:\LocalMachine\Root -Password (New-Object System.Security.SecureString) | Out-Null
+          [xml]$props = Get-Content Directory.Packages.props
+          $version = ($props.Project.ItemGroup.PackageVersion | Where-Object Include -eq 'Microsoft.WindowsAppSDK').Version
+          $series = ($version -split '\.')[0..1] -join '.'
+          if (-not $version) { throw 'Windows App Runtime version was not found.' }
+          $runtime = Join-Path $env:RUNNER_TEMP 'windowsappruntimeinstall-x64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://aka.ms/windowsappsdk/$series/$version/windowsappruntimeinstall-x64.exe" -OutFile $runtime
+          $install = Start-Process $runtime -ArgumentList '--quiet','--force' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Runtime installer exit $($install.ExitCode)." }
+          $packages = Join-Path $env:FILES_QA_OUTPUT 'packages'
+          $app = @(Get-ChildItem $packages -Recurse -File -Include *.msixbundle,*.msix | Where-Object DirectoryName -notmatch '\\Dependencies\\')
+          if ($app.Count -ne 1) { throw "Expected one package, found $($app.Count)." }
+          $(Get-FileHash -LiteralPath $app[0].FullName).Hash | Write-Host
+          $deps = @(Get-ChildItem $packages -Recurse -File -Filter *.appx | Where-Object DirectoryName -match '\\Dependencies\\' | ForEach-Object FullName)
+          if ($deps.Count -gt 0) { Add-AppxPackage -Path $app[0].FullName -DependencyPath $deps }
+          else { Add-AppxPackage -Path $app[0].FullName }
+          if (-not (Get-AppxPackage -Name FilesDev)) { throw 'FilesDev package registration is absent.' }
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Execute the shipped Appium tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install --global appium@3
+          appium driver install --source=npm appium-windows-driver@6
+          $log = Join-Path $env:FILES_QA_OUTPUT 'appium.log'
+          $server = Start-Process -FilePath 'appium.cmd' -ArgumentList '--address','127.0.0.1','--log',('"' + $log + '"') -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              $status = $null
+              try { $status = Invoke-RestMethod -Uri http://127.0.0.1:4723/status -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 250 }
+            } until ($status.value.ready -or (Get-Date) -ge $deadline)
+            if (-not $status.value.ready) { throw 'The Appium listener did not become ready.' }
+            dotnet test --test-modules '**/Files.InteractionTests.dll' --root-directory 'tests/Files.InteractionTests/bin' --results-directory $env:FILES_QA_OUTPUT --report-trx --report-trx-filename interaction.trx
+            [xml]$trx = Get-Content (Join-Path $env:FILES_QA_OUTPUT 'interaction.trx') -Raw
+            $counts = $trx.TestRun.ResultSummary.Counters
+            if (-not $counts -or [int]$counts.executed -le 0 -or [int]$counts.passed -ne [int]$counts.executed -or $counts.executed -ne $counts.total) {
+              throw 'The installed package has incomplete interaction test coverage.'
+            }
+            Write-Host "Interaction tests: $($counts.passed)/$($counts.total) passed."
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
+          }
+      - name: Retain interaction test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: interaction-test-results
+          retention-days: 5
+          if-no-files-found: warn
+          path: |
+            ${{ env.FILES_QA_OUTPUT }}/interaction.trx
+            ${{ env.FILES_QA_OUTPUT }}/appium.log
