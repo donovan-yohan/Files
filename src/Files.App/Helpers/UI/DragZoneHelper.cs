@@ -2,14 +2,65 @@
 // Licensed under the MIT License.
 
 using Microsoft.UI.Input;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 
 namespace Files.App.Helpers
 {
-	public static class DragZoneHelper
+	public static partial class DragZoneHelper
 	{
 		public delegate int SetTitleBarDragRegionDelegate(InputNonClientPointerSource source, SizeInt32 size, double scaleFactor, Func<UIElement, RectInt32?, RectInt32> getScaledRect);
+
+		public static IDisposable WatchTitleBarDragRegion(this Window window, XamlRoot xamlRoot, SetTitleBarDragRegionDelegate setTitleBarDragRegion)
+			=> new TitleBarDragRegionSubscription(window, xamlRoot, setTitleBarDragRegion);
+
+		private sealed partial class TitleBarDragRegionSubscription : IDisposable
+		{
+			private readonly Window window;
+			private readonly AppWindow appWindow;
+			private readonly XamlRoot xamlRoot;
+			private readonly SetTitleBarDragRegionDelegate setTitleBarDragRegion;
+			private double rasterizationScale;
+
+			public TitleBarDragRegionSubscription(Window window, XamlRoot xamlRoot, SetTitleBarDragRegionDelegate setTitleBarDragRegion)
+			{
+				this.window = window;
+				appWindow = window.AppWindow;
+				this.xamlRoot = xamlRoot;
+				this.setTitleBarDragRegion = setTitleBarDragRegion;
+				rasterizationScale = xamlRoot.RasterizationScale;
+				appWindow.Changed += AppWindow_Changed;
+				xamlRoot.Changed += XamlRoot_Changed;
+			}
+
+			private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs e)
+			{
+				if (e.DidPositionChange && !e.DidSizeChange && !e.DidPresenterChange && !e.DidVisibilityChange && !e.DidZOrderChange)
+					return;
+
+				Refresh();
+			}
+
+			private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs e)
+			{
+				// The XAML scale can arrive after the window has moved to another monitor.
+				if (sender.RasterizationScale != rasterizationScale)
+					Refresh();
+			}
+
+			private void Refresh()
+			{
+				rasterizationScale = xamlRoot.RasterizationScale;
+				window.RaiseSetTitleBarDragRegion(setTitleBarDragRegion);
+			}
+
+			public void Dispose()
+			{
+				appWindow.Changed -= AppWindow_Changed;
+				xamlRoot.Changed -= XamlRoot_Changed;
+			}
+		}
 
 		/// <summary>
 		/// Informs the bearer to refresh the drag region.

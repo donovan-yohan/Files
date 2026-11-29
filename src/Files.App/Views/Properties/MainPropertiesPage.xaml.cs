@@ -20,6 +20,7 @@ namespace Files.App.Views.Properties
 		private AppWindow AppWindow => Window.AppWindow;
 
 		private Window Window = null!;
+		private IDisposable? titleBarDragRegionSubscription;
 
 		private MainPropertiesViewModel MainPropertiesViewModel { get; set; } = null!;
 
@@ -71,7 +72,8 @@ namespace Files.App.Views.Properties
 			UpdatePageLayout(this.Width);
 			PropertiesSidebar.SelectedItem = MainPropertiesViewModel.SelectedNavigationItem;
 			Window.RaiseSetTitleBarDragRegion(SetTitleBarDragRegion);
-			Window.AppWindow.Changed += AppWindow_Changed;
+			titleBarDragRegionSubscription?.Dispose();
+			titleBarDragRegionSubscription = Window.WatchTitleBarDragRegion(XamlRoot, SetTitleBarDragRegion);
 		}
 
 		private int SetTitleBarDragRegion(InputNonClientPointerSource source, SizeInt32 size, double scaleFactor, Func<UIElement, RectInt32?, RectInt32> getScaledRect)
@@ -109,18 +111,14 @@ namespace Files.App.Views.Properties
 		{
 			AppThemeModeService.AppThemeModeChanged -= AppThemeModeService_AppThemeModeChanged;
 			Window.Closed -= Window_Closed;
-			Window.AppWindow.Changed -= AppWindow_Changed;
+			titleBarDragRegionSubscription?.Dispose();
+			titleBarDragRegionSubscription = null;
 
 			if (MainPropertiesViewModel.ChangedPropertiesCancellationTokenSource is not null &&
 				!MainPropertiesViewModel.ChangedPropertiesCancellationTokenSource.IsCancellationRequested)
 			{
 				MainPropertiesViewModel.ChangedPropertiesCancellationTokenSource.Cancel();
 			}
-		}
-
-		private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs e)
-		{
-			Window.RaiseSetTitleBarDragRegion(SetTitleBarDragRegion);
 		}
 
 		public override async Task<bool> SaveChangesAsync()

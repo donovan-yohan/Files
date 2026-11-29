@@ -40,6 +40,7 @@ namespace Files.App.Views
 
 		private DispatcherQueueTimer _updateDateDisplayTimer;
 		private WindowMessageMonitor? _titleBarMessageMonitor;
+		private IDisposable? _titleBarDragRegionSubscription;
 
 		private readonly Dictionary<TabBarItem, double> _sidebarScrollByTab = new();
 		private TabBarItem? _previousSidebarTab;
@@ -48,6 +49,7 @@ namespace Files.App.Views
 		public MainPage()
 		{
 			InitializeComponent();
+			Unloaded += Page_Unloaded;
 
 			// Dependency Injection
 			UserSettingsService = Ioc.Default.GetRequiredService<IUserSettingsService>();
@@ -341,7 +343,8 @@ namespace Files.App.Views
 		{
 			ViewModel.OnPageLoaded();
 
-			MainWindow.Instance.AppWindow.Changed += (_, _) => MainWindow.Instance.RaiseSetTitleBarDragRegion(SetTitleBarDragRegion);
+			_titleBarDragRegionSubscription?.Dispose();
+			_titleBarDragRegionSubscription = MainWindow.Instance.WatchTitleBarDragRegion(XamlRoot, SetTitleBarDragRegion);
 
 			MainWindow.Instance.RaiseSetTitleBarDragRegion(SetTitleBarDragRegion);
 
@@ -357,6 +360,12 @@ namespace Files.App.Views
 			{
 				DispatcherQueue.TryEnqueue(async () => await AppRunningAsAdminPromptAsync());
 			}
+		}
+
+		private void Page_Unloaded(object sender, RoutedEventArgs e)
+		{
+			_titleBarDragRegionSubscription?.Dispose();
+			_titleBarDragRegionSubscription = null;
 		}
 
 		private void PreviewPane_Loaded(object sender, RoutedEventArgs e)
