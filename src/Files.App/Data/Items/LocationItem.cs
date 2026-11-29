@@ -85,6 +85,9 @@ namespace Files.App.Data.Items
 		{
 			get
 			{
+				if ((IsHeader || Path == "Home") && CaelestiaStyle.Current?.SectionIcon(Section) is { } sectionIcon)
+					return sectionIcon;
+
 				// CreateIconElement throws a catastrophic 0x8000FFFF on a null source, so wait for the icon to load before building one
 				if (icon is null)
 					return null;

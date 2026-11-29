@@ -56,6 +56,9 @@ namespace Files.App.Helpers.ContextFlyouts
 
 		public FastContextFlyout()
 		{
+			if (CaelestiaStyle.Current is { } style)
+				Flyout.MenuFlyoutPresenterStyle = style.ContextMenuStyle;
+
 			Flyout.Opening += (sender, e) => App.LastOpenedFlyout = Flyout;
 			Flyout.Opened += Flyout_Opened;
 			Flyout.Closed += Flyout_Closed;
@@ -678,6 +681,8 @@ namespace Files.App.Helpers.ContextFlyouts
 						FinalizePrimaryRowPosition();
 					}
 				}
+
+				CaelestiaStyle.Current?.AnimateEntrance(presenter, 0.955f);
 			}
 			catch (Exception ex)
 			{

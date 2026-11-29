@@ -197,6 +197,8 @@ namespace Files.App.Views
 			if (e?.CurrentInstance == null)
 				return;
 
+			var previousPane = SidebarAdaptiveViewModel?.PaneHolder;
+
 			// Safely unsubscribe from previous instance
 			if (SidebarAdaptiveViewModel?.PaneHolder is not null)
 				SidebarAdaptiveViewModel.PaneHolder.PropertyChanged -= PaneHolder_PropertyChanged;
@@ -218,6 +220,8 @@ namespace Files.App.Views
 
 			UpdateNavToolbarProperties();
 			LoadPaneChanged();
+			if (!ReferenceEquals(previousPane, e.CurrentInstance) && e.CurrentInstance is ShellPanesPage page)
+				CaelestiaStyle.Current?.AnimateEntrance(page, 0.992f);
 
 			e.CurrentInstance.ContentChanged -= TabItemContent_ContentChanged;
 			e.CurrentInstance.ContentChanged += TabItemContent_ContentChanged;

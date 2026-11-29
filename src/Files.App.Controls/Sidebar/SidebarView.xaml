@@ -1,4 +1,4 @@
-﻿<!--  Copyright (c) Files Community. Licensed under the MIT License.  -->
+<!--  Copyright (c) Files Community. Licensed under the MIT License.  -->
 <UserControl
 	x:Class="Files.App.Controls.SidebarView"
 	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -365,7 +365,7 @@
 						<Setter Target="PaneColumnGrid.Margin" Value="8,0,2,8" />
 						<Setter Target="PaneColumnGrid.BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
 						<Setter Target="PaneColumnGrid.BorderThickness" Value="1" />
-						<Setter Target="PaneColumnGrid.CornerRadius" Value="8" />
+						<Setter Target="PaneColumnGrid.CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
 						<Setter Target="MenuItemHostScrollViewer.Padding" Value="0,2,0,0" />
 						<Setter Target="MenuItemsHost.Margin" Value="0" />
 					</VisualState.Setters>
