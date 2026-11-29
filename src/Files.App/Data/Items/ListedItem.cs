@@ -181,11 +181,18 @@ namespace Files.App.Utils
 		public BitmapImage? FileImage
 		{
 			get => fileImage;
-			set
-			{
-				if (SetProperty(ref fileImage, value) && value is BitmapImage)
-					LoadFileIcon = true;
-			}
+			set => SetFileImage(value, isThumbnail: false);
+		}
+
+		internal bool HasThumbnail { get; private set; }
+
+		internal void SetThumbnail(BitmapImage image) => SetFileImage(image, isThumbnail: true);
+
+		private void SetFileImage(BitmapImage? image, bool isThumbnail)
+		{
+			HasThumbnail = isThumbnail;
+			if (SetProperty(ref fileImage, image, nameof(FileImage)) && image is not null)
+				LoadFileIcon = true;
 		}
 
 		public bool IsItemPinnedToStart

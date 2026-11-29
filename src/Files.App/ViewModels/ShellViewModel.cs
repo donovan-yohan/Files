@@ -6,6 +6,7 @@ using Files.Shared.Helpers;
 using LibGit2Sharp;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -23,6 +24,7 @@ using Windows.Win32.System.SystemServices;
 using static Files.App.Helpers.Win32PInvoke;
 using ByteSize = ByteSizeLib.ByteSize;
 using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 using FileAttributes = System.IO.FileAttributes;
 
 namespace Files.App.ViewModels
@@ -33,6 +35,7 @@ namespace Files.App.ViewModels
 	public sealed partial class ShellViewModel : ObservableObject, IDisposable
 	{
 		private const int MaxSearchResultsAppendedPerTick = 500;
+		private const int MaxRetainedItemImages = 128;
 
 		private readonly SemaphoreSlim enumFolderSemaphore;
 		private readonly SemaphoreSlim getFileOrFolderSemaphore;
@@ -44,6 +47,9 @@ namespace Files.App.ViewModels
 		private readonly ConcurrentQueue<(uint Action, string FileName)> operationQueue;
 		private readonly ConcurrentQueue<uint> gitChangesQueue;
 		private readonly ConcurrentDictionary<string, bool> itemLoadQueue;
+		private readonly Dictionary<ListedItem, SelectorItem> itemImageOwners = new(ReferenceEqualityComparer.Instance);
+		private readonly HashSet<ListedItem> recycledItemImages = new(ReferenceEqualityComparer.Instance);
+		private DispatcherQueueTimer? recycledItemImagesTimer;
 		private readonly AsyncManualResetEvent operationEvent;
 		private readonly AsyncManualResetEvent gitChangedEvent;
 		private readonly DispatcherQueue dispatcherQueue;
@@ -943,6 +949,9 @@ namespace Files.App.ViewModels
 				AppMemoryHelper.RequestTrim();
 			filesAndFolders.Clear();
 			FilesAndFolders.Clear();
+			itemImageOwners.Clear();
+			recycledItemImagesTimer?.Stop();
+			ReleaseRecycledItemImages();
 			FoldersCount = 0;
 			CancelSearch();
 		}
@@ -978,17 +987,57 @@ namespace Files.App.ViewModels
 				Interlocked.Exchange(ref scrollSettledTcs, null)?.TrySetResult();
 		}
 
-		public void CancelExtendedPropertiesLoadingForItem(ListedItem item)
+		public void KeepItemImages(ListedItem item, SelectorItem container)
 		{
-			itemLoadQueue.TryUpdate(item.GetRequiredPath(), true, false);
+			if (isDisposed)
+				return;
+
+			itemImageOwners[item] = container;
+			recycledItemImages.Remove(item);
 		}
 
-		/// <summary>
-		/// Drops an off-screen item's images so their memory can be reclaimed; they reload when the item is realized again.
-		/// </summary>
-		public void ReleaseExtendedProperties(ListedItem item)
+		public void RecycleItemImages(ListedItem item, SelectorItem container)
 		{
+			// The old view can recycle a row after the new view has already realized its item.
+			if (itemImageOwners.TryGetValue(item, out var owner) && !ReferenceEquals(owner, container))
+				return;
+
+			itemImageOwners.Remove(item);
+			itemLoadQueue.TryUpdate(item.GetRequiredPath(), true, false);
 			item.ItemPropertiesInitialized = false;
+
+			if (isDisposed || item.FileImage is null || recycledItemImages.Count >= MaxRetainedItemImages)
+			{
+				recycledItemImages.Remove(item);
+				ReleaseItemImages(item);
+				return;
+			}
+
+			// A new layout can use the same item on the next frame. Give it time to claim the image.
+			recycledItemImages.Add(item);
+			if (recycledItemImagesTimer is null)
+			{
+				recycledItemImagesTimer = dispatcherQueue.CreateTimer();
+				recycledItemImagesTimer.IsRepeating = false;
+				recycledItemImagesTimer.Interval = TimeSpan.FromMilliseconds(350);
+				recycledItemImagesTimer.Tick += (_, _) => ReleaseRecycledItemImages();
+			}
+
+			if (!recycledItemImagesTimer.IsRunning)
+				recycledItemImagesTimer.Start();
+		}
+
+		private void ReleaseRecycledItemImages()
+		{
+			foreach (var item in recycledItemImages.ToArray())
+			{
+				if (recycledItemImages.Remove(item))
+					ReleaseItemImages(item);
+			}
+		}
+
+		private static void ReleaseItemImages(ListedItem item)
+		{
 			item.FileImage = null;
 			item.IconOverlay = null;
 			item.ShieldIcon = null;
@@ -1447,7 +1496,7 @@ namespace Files.App.ViewModels
 						{
 							var image = await cached.ToBitmapAsync();
 							if (image is not null && item.FileImage is null)
-								item.FileImage = image;
+								item.SetThumbnail(image);
 						});
 
 						return;
@@ -1477,6 +1526,7 @@ namespace Files.App.ViewModels
 		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true)
 		{
 			var loadNonCachedThumbnail = false;
+			var isThumbnailFallback = false;
 			var thumbnailSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 			var returnIconOnly = UserSettingsService.FoldersSettingsService.ShowThumbnails == false || thumbnailSize < 48;
 
@@ -1498,12 +1548,15 @@ namespace Files.App.ViewModels
 					loadNonCachedThumbnail = true;
 				}
 
+				isThumbnailFallback = loadNonCachedThumbnail && result is null;
+				var needsIcon = result is null && (!isThumbnailFallback || !item.HasThumbnail);
+
 				// Skip the per-item icon fetch when the preloaded per-extension icon cannot differ from the final icon
 				var preloadedIconIsFinal = item.PreloadedIconData is not null && !item.IsFolder &&
 					(loadNonCachedThumbnail && FileExtensionHelpers.IsImageFile(item.FileExtension) ||
 					returnIconOnly && !item.IsShortcut && !HasPerFileIcon(item.FileExtension));
 
-				if (result is null && !preloadedIconIsFinal)
+				if (needsIcon && !preloadedIconIsFinal)
 				{
 					// Get icon
 					result = await FileThumbnailHelper.GetIconAsync(
@@ -1514,13 +1567,13 @@ namespace Files.App.ViewModels
 
 					cancellationToken.ThrowIfCancellationRequested();
 				}
-				else if (result is null)
+				else if (needsIcon)
 				{
 					// The final icon is the shared per-extension icon; apply it so an image from a previous layout size doesn't linger
 					await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 					{
 						var image = await iconCacheService.GetIconImageAsync(item.ItemPath, item.FileExtension, item.IsFolder, thumbnailSize);
-						if (image is not null)
+						if (image is not null && !cancellationToken.IsCancellationRequested && (!isThumbnailFallback || !item.HasThumbnail))
 							item.FileImage = image;
 					}, Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
@@ -1551,8 +1604,13 @@ namespace Files.App.ViewModels
 					if (result is not null)
 					{
 						var image = await result.ToBitmapAsync();
-						if (image is not null)
-							item.FileImage = image;
+						if (image is not null && !cancellationToken.IsCancellationRequested && (!isThumbnailFallback || !item.HasThumbnail))
+						{
+							if (loadNonCachedThumbnail && !isThumbnailFallback)
+								item.SetThumbnail(image);
+							else
+								item.FileImage = image;
+						}
 					}
 
 					if (iconOverlay is not null)
@@ -1633,10 +1691,9 @@ namespace Files.App.ViewModels
 					{
 						await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 						{
-							// Assign FileImage property
 							var image = await result.ToBitmapAsync();
-							if (image is not null)
-								item.FileImage = image;
+							if (image is not null && !cancellationToken.IsCancellationRequested)
+								item.SetThumbnail(image);
 						}, Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal);
 					}
 				}, cancellationToken);

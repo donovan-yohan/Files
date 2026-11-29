@@ -60,7 +60,6 @@ namespace Files.App.Views.Layouts
 		private DispatcherQueueTimer? itemResizeTimer;
 		private Func<CancellationToken, Task>? pendingItemIconReload;
 		private CancellationTokenSource? activeItemIconReload;
-		private readonly HashSet<ListedItem> itemsRecycledWhileResizing = new(ReferenceEqualityComparer.Instance);
 
 		private readonly DragEventHandler Item_DragOverEventHandler;
 		public event PropertyChangedEventHandler? PropertyChanged;
@@ -1352,7 +1351,6 @@ namespace Files.App.Views.Layouts
 		private async void ItemResizeTimer_Tick(DispatcherQueueTimer sender, object args)
 		{
 			sender.Stop();
-			ReleaseItemsRecycledWhileResizing();
 			if (pendingItemIconReload is not { } reload)
 			{
 				LoadVisibleItemsAfterScrollSettled();
@@ -1379,20 +1377,6 @@ namespace Files.App.Views.Layouts
 			itemResizeTimer?.Stop();
 			pendingItemIconReload = null;
 			activeItemIconReload?.Cancel();
-			ReleaseItemsRecycledWhileResizing();
-		}
-
-		private void ReleaseItemsRecycledWhileResizing()
-		{
-			if (ParentShellPageInstance?.ShellViewModel is { } shellViewModel)
-			{
-				foreach (var item in itemsRecycledWhileResizing)
-				{
-					if (ItemsControl.ContainerFromItem(item) is null)
-						shellViewModel.ReleaseExtendedProperties(item);
-				}
-			}
-			itemsRecycledWhileResizing.Clear();
 		}
 
 		private DispatcherQueueTimer? scrollSettleTimer;
@@ -1494,23 +1478,13 @@ namespace Files.App.Views.Layouts
 			{
 				UpdateItemToolTip(container, null);
 				if (container.Content is ListedItem recycledItem)
-				{
-					var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
-					shellViewModel.CancelExtendedPropertiesLoadingForItem(recycledItem);
-					// A style change can recycle a row and immediately realize it again.
-					if (itemResizeTimer?.IsRunning == true)
-					{
-						recycledItem.ItemPropertiesInitialized = false;
-						itemsRecycledWhileResizing.Add(recycledItem);
-					}
-					else
-						shellViewModel.ReleaseExtendedProperties(recycledItem);
-				}
+					ParentShellPageInstance?.ShellViewModel?.RecycleItemImages(recycledItem, container);
 				return;
 			}
 
 			if (item is ListedItem listedItem)
 			{
+				ParentShellPageInstance?.ShellViewModel?.KeepItemImages(listedItem, container);
 				UpdateItemToolTip(container, listedItem.ItemTooltipText);
 				InitializeDrag(container, listedItem);
 
