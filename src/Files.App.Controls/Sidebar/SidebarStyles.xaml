@@ -11,6 +11,7 @@
 	<x:Double x:Key="SidebarCompactOpenPaneLength">56</x:Double>
 	<x:Double x:Key="SidebarNegativeCompactOpenPaneLength">-56</x:Double>
 	<Thickness x:Key="App.Theme.Sidebar.FloatingMargin">8,0,2,8</Thickness>
+	<CornerRadius x:Key="App.Theme.Sidebar.FloatingCornerRadius">8</CornerRadius>
 
 	<Style
 		x:Key="SidebarEjectButtonStyle"

@@ -37,6 +37,8 @@ internal sealed class CaelestiaStyle
 	public static CaelestiaStyle? Current =>
 		Configuration.Value is { } style && !Accessibility.HighContrast ? style : null;
 
+	internal static bool IsConfigured => Configuration.Value is not null;
+
 	private readonly double cornerRadius;
 	private readonly double panelRadius;
 	private readonly double padding;
@@ -121,6 +123,7 @@ internal sealed class CaelestiaStyle
 		resources["App.Theme.Toolbar.Margin"] = new Thickness(0, surfaceInset, 0, 4);
 		resources["App.Theme.Toolbar.CornerRadius"] = new CornerRadius(cornerRadius);
 		resources["App.Theme.Sidebar.FloatingMargin"] = new Thickness(8, surfaceInset, 2, 8);
+		resources["App.Theme.Sidebar.FloatingCornerRadius"] = new CornerRadius(panelRadius);
 		var accentBrush = new SolidColorBrush(accent);
 		var onAccentBrush = new SolidColorBrush(onAccent);
 		resources["AccentFillColorDefaultBrush"] = accentBrush;

@@ -365,7 +365,7 @@
 						<Setter Target="PaneColumnGrid.Margin" Value="{ThemeResource App.Theme.Sidebar.FloatingMargin}" />
 						<Setter Target="PaneColumnGrid.BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
 						<Setter Target="PaneColumnGrid.BorderThickness" Value="1" />
-						<Setter Target="PaneColumnGrid.CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+						<Setter Target="PaneColumnGrid.CornerRadius" Value="{ThemeResource App.Theme.Sidebar.FloatingCornerRadius}" />
 						<Setter Target="MenuItemHostScrollViewer.Padding" Value="0,2,0,0" />
 						<Setter Target="MenuItemsHost.Margin" Value="0" />
 					</VisualState.Setters>

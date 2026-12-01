@@ -78,7 +78,9 @@ namespace Files.App.Services
 		/// <inheritdoc/>
 		public void SetAppThemeSidebarBackgroundColor(Color appThemeSidebarBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.Sidebar.BackgroundBrush"] = new SolidColorBrush(appThemeSidebarBackgroundColor);
+			Application.Current.Resources["App.Theme.Sidebar.BackgroundBrush"] = CaelestiaStyle.IsConfigured
+				? new SolidColorBrush(appThemeSidebarBackgroundColor)
+				: appThemeSidebarBackgroundColor;
 		}
 
 		/// <inheritdoc/>
@@ -102,7 +104,9 @@ namespace Files.App.Services
 		/// <inheritdoc/>
 		public void SetAppThemeFontFamily(string contentControlThemeFontFamily)
 		{
-			Application.Current.Resources["ContentControlThemeFontFamily"] = new FontFamily(contentControlThemeFontFamily);
+			Application.Current.Resources["ContentControlThemeFontFamily"] = CaelestiaStyle.IsConfigured
+				? new FontFamily(contentControlThemeFontFamily)
+				: contentControlThemeFontFamily;
 		}
 
 		/// <inheritdoc/>
