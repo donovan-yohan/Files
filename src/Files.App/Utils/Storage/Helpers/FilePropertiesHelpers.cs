@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using Files.App.Views.Properties;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -114,8 +113,7 @@ namespace Files.App.Utils.Storage
 			var appWindow = propertiesWindow.AppWindow;
 			appWindow.Title = Strings.Properties.GetLocalizedResource();
 			appWindow.TitleBar.ExtendsContentIntoTitleBar = true;
-			appWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-			appWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+			AppThemeModeService.SetAppThemeMode(propertiesWindow, callThemeModeChangedEvent: false);
 
 			appWindow.SetIcon(AppLifecycleHelper.AppIconPath);
 
