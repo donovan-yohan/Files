@@ -41,6 +41,19 @@ to group your changes into a small number of commits which we can review one at 
 When completing a pull request, we will generally squash your changes into a single commit. Please
 let us know if your pull request needs to be merged as separate commits.
 
+## Building a local MSIX
+
+When packaging `Files.App.csproj` directly, first build the native shell launcher
+from a Visual Studio developer shell. For example, for an x64 Release package:
+
+```powershell
+msbuild -restore src/Files.App.Launcher/Files.App.Launcher.vcxproj -p:Configuration=Release -p:Platform=x64 -v:quiet -clp:ErrorsOnly
+```
+
+This stages `Assets/FilesOpenDialog/Files.App.Launcher.exe` for the app project.
+The launcher handles opening folders and `Win+E` when Files is the default file
+manager. It does not replace Windows Open and Save dialogs.
+
 ## Running interaction tests (optional)
 The tests drive the app through [Appium](https://appium.io), which automates it using WinAppDriver.
 Install WinAppDriver, and Node.js to run Appium on:
