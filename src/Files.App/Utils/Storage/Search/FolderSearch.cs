@@ -570,20 +570,25 @@ namespace Files.App.Utils.Storage
 
 					do
 					{
-						var fileName = findData.cFileName.ToString();
-						if (fileName is "." or "..")
+						var fileNameChars = findData.cFileName.AsReadOnlySpan().SliceAtNull();
+						if (fileNameChars is "." or "..")
 							continue;
 
 						var attributes = (FileAttributes)findData.dwFileAttributes;
 						var isDirectory = attributes.HasFlag(FileAttributes.Directory);
 						var reparseTag = attributes.HasFlag(FileAttributes.ReparsePoint) ? findData.dwReserved0 : 0;
 
+						string? fileName = null;
 						if (isDirectory && !IsNameSurrogateReparseTag(reparseTag))
+						{
+							fileName = fileNameChars.ToString();
 							pendingFolders.Enqueue((Path.Combine(folder, fileName), useFindTimeout || IsCloudFilesReparseTag(reparseTag)));
+						}
 
-						if (!FileSystemName.MatchesWin32Expression(expression, fileName))
+						if (!FileSystemName.MatchesWin32Expression(expression, fileNameChars))
 							continue;
 
+						fileName ??= fileNameChars.ToString();
 						var isSystem = attributes.HasFlag(FileAttributes.System);
 						var isHidden = attributes.HasFlag(FileAttributes.Hidden);
 						var startWithDot = fileName.StartsWith('.');
