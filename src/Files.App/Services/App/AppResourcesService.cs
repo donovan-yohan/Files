@@ -66,7 +66,8 @@ namespace Files.App.Services
 			Application.Current.Resources["App.Theme.AddressBar.BackgroundBrush"] = appThemeAddressBarBackgroundColor;
 
 			// Overrides the selected tab background to match the address bar
-			Application.Current.Resources["TabViewItemHeaderBackgroundSelected"] = appThemeAddressBarBackgroundColor;
+			if (!CaelestiaStyle.IsConfigured)
+				Application.Current.Resources["TabViewItemHeaderBackgroundSelected"] = appThemeAddressBarBackgroundColor;
 		}
 
 		/// <inheritdoc/>

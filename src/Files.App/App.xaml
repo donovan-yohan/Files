@@ -20,19 +20,27 @@
 			<!--  Workaround for an issue where the shadow was showing on the tab control  -->
 			<x:Double x:Key="TabViewShadowDepth">0</x:Double>
 
-			<CornerRadius x:Key="GridViewThumbnailCornerRadius">2</CornerRadius>
-			<CornerRadius x:Key="DetailsLayoutThumbnailCornerRadius">2</CornerRadius>
-			<CornerRadius x:Key="App.Theme.Toolbar.CornerRadius">8</CornerRadius>
-			<Thickness x:Key="App.Theme.Toolbar.Margin">0,0,0,4</Thickness>
-
 			<!--  Workaround for https://github.com/files-community/Files/issues/13078  -->
 			<Style TargetType="FlyoutPresenter">
 				<Setter Target="HighContrastAdjustment" Value="None" />
-				<Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
+				<Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
 			</Style>
 
 			<Style TargetType="MenuFlyoutPresenter">
 				<Setter Target="HighContrastAdjustment" Value="None" />
+			</Style>
+
+			<Style x:Key="CaelestiaContextMenuPresenterStyle" TargetType="MenuFlyoutPresenter">
+				<Setter Target="HighContrastAdjustment" Value="None" />
+				<Setter Property="Background" Value="{ThemeResource CaelestiaMenuBackground}" />
+				<Setter Property="BorderBrush" Value="{ThemeResource CaelestiaMenuBorderBrush}" />
+				<Setter Property="BorderThickness" Value="{ThemeResource CaelestiaMenuBorderThickness}" />
+				<Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
+				<Setter Property="Padding" Value="{ThemeResource CaelestiaMenuPadding}" />
+			</Style>
+
+			<Style x:Key="CaelestiaLocationIconStyle" TargetType="ContentPresenter">
+				<Setter Property="Tag" Value="{ThemeResource CaelestiaUseRoundedLocationIcons}" />
 			</Style>
 
 			<!--  Context menu primary command buttons: transparent, with hover/pressed driven by the menu-item brushes via the template's own visual states  -->
@@ -118,8 +126,19 @@
 				<ResourceDictionary Source="ms-appx:///Styles/MenuFlyoutSubItemWithImageStyle.xaml" />
 				<ResourceDictionary Source="ms-appx:///Styles/MenuFlyoutSubItemWithThemedIconStyle.xaml" />
 				<ResourceDictionary>
+					<CornerRadius x:Key="GridViewThumbnailCornerRadius">2</CornerRadius>
+					<CornerRadius x:Key="DetailsLayoutThumbnailCornerRadius">2</CornerRadius>
+					<CornerRadius x:Key="App.Theme.Toolbar.CornerRadius">8</CornerRadius>
+					<Thickness x:Key="App.Theme.Toolbar.Margin">0,0,0,4</Thickness>
+
 					<ResourceDictionary.ThemeDictionaries>
 						<ResourceDictionary x:Key="Light">
+							<StaticResource x:Key="CaelestiaMenuBackground" ResourceKey="MenuFlyoutPresenterBackground" />
+							<StaticResource x:Key="CaelestiaMenuBorderBrush" ResourceKey="MenuFlyoutPresenterBorderBrush" />
+							<StaticResource x:Key="CaelestiaMenuBorderThickness" ResourceKey="MenuFlyoutPresenterBorderThemeThickness" />
+							<StaticResource x:Key="CaelestiaMenuPadding" ResourceKey="MenuFlyoutPresenterThemePadding" />
+							<x:Boolean x:Key="CaelestiaUseRoundedLocationIcons">False</x:Boolean>
+
 							<SolidColorBrush x:Key="App.Theme.BackgroundBrush" Color="Transparent" />
 							<SolidColorBrush x:Key="App.Theme.AddressBar.BackgroundBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorDefault}" />
 							<SolidColorBrush x:Key="App.Theme.Toolbar.BackgroundBrush" Color="{StaticResource CardBackgroundFillColorSecondary}" />
@@ -138,6 +157,12 @@
 							<SolidColorBrush x:Key="App.Theme.CardBackgroundFillColorTertiaryBrush" Color="#FFFFFFFF" />
 						</ResourceDictionary>
 						<ResourceDictionary x:Key="Dark">
+							<StaticResource x:Key="CaelestiaMenuBackground" ResourceKey="MenuFlyoutPresenterBackground" />
+							<StaticResource x:Key="CaelestiaMenuBorderBrush" ResourceKey="MenuFlyoutPresenterBorderBrush" />
+							<StaticResource x:Key="CaelestiaMenuBorderThickness" ResourceKey="MenuFlyoutPresenterBorderThemeThickness" />
+							<StaticResource x:Key="CaelestiaMenuPadding" ResourceKey="MenuFlyoutPresenterThemePadding" />
+							<x:Boolean x:Key="CaelestiaUseRoundedLocationIcons">False</x:Boolean>
+
 							<SolidColorBrush x:Key="App.Theme.BackgroundBrush" Color="Transparent" />
 							<SolidColorBrush x:Key="App.Theme.AddressBar.BackgroundBrush" Color="{StaticResource LayerOnMicaBaseAltFillColorDefault}" />
 							<SolidColorBrush x:Key="App.Theme.Toolbar.BackgroundBrush" Color="{StaticResource CardBackgroundFillColorSecondary}" />
@@ -156,6 +181,12 @@
 							<SolidColorBrush x:Key="App.Theme.CardBackgroundFillColorTertiaryBrush" Color="#12FFFFFF" />
 						</ResourceDictionary>
 						<ResourceDictionary x:Key="HighContrast">
+							<StaticResource x:Key="CaelestiaMenuBackground" ResourceKey="MenuFlyoutPresenterBackground" />
+							<StaticResource x:Key="CaelestiaMenuBorderBrush" ResourceKey="MenuFlyoutPresenterBorderBrush" />
+							<StaticResource x:Key="CaelestiaMenuBorderThickness" ResourceKey="MenuFlyoutPresenterBorderThemeThickness" />
+							<StaticResource x:Key="CaelestiaMenuPadding" ResourceKey="MenuFlyoutPresenterThemePadding" />
+							<x:Boolean x:Key="CaelestiaUseRoundedLocationIcons">False</x:Boolean>
+
 							<SolidColorBrush x:Key="App.Theme.BackgroundBrush" Color="Transparent" />
 							<SolidColorBrush x:Key="App.Theme.AddressBar.BackgroundBrush" Color="Transparent" />
 							<SolidColorBrush x:Key="App.Theme.Toolbar.BackgroundBrush" Color="Transparent" />

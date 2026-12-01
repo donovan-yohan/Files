@@ -44,7 +44,7 @@
 				x:Key="Local.RadioToggleButtonStyle"
 				BasedOn="{StaticResource DefaultToggleButtonStyle}"
 				TargetType="RadioButton">
-				<Setter Target="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+				<Setter Target="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
 				<Setter Target="VerticalContentAlignment" Value="Center" />
 				<Setter Target="HorizontalContentAlignment" Value="Center" />
 				<Setter Target="Width" Value="76" />

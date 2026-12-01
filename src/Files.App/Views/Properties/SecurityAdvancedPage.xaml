@@ -482,7 +482,7 @@
 
 										<Flyout.FlyoutPresenterStyle>
 											<Style TargetType="FlyoutPresenter">
-												<Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
+												<Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}" />
 												<Setter Property="Padding" Value="0" />
 											</Style>
 										</Flyout.FlyoutPresenterStyle>

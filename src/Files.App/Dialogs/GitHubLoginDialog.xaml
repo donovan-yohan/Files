@@ -11,7 +11,7 @@
 	CloseButtonCommand="{x:Bind ViewModel.CloseButtonCommand}"
 	CloseButtonStyle="{StaticResource AccentButtonStyle}"
 	CloseButtonText="{helpers:ResourceString Name=Close}"
-	CornerRadius="{StaticResource OverlayCornerRadius}"
+	CornerRadius="{ThemeResource OverlayCornerRadius}"
 	HighContrastAdjustment="None"
 	PrimaryButtonClick="ContentDialog_PrimaryButtonClick"
 	PrimaryButtonText="{helpers:ResourceString Name=OK}"

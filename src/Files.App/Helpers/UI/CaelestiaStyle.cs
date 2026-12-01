@@ -11,6 +11,7 @@ using System.Numerics;
 using Windows.Storage;
 using Windows.UI;
 using Windows.UI.ViewManagement;
+using WinRT;
 using XamlApplication = Microsoft.UI.Xaml.Application;
 
 namespace Files.App.Helpers;
@@ -34,10 +35,8 @@ internal sealed class CaelestiaStyle
 		[Constants.UserEnvironmentPaths.NetworkFolderPath] = "\uEB2F",
 	});
 
-	public static CaelestiaStyle? Current =>
-		Configuration.Value is { } style && !Accessibility.HighContrast ? style : null;
-
-	internal static bool IsConfigured => Configuration.Value is not null;
+	internal static CaelestiaStyle? Configured => Configuration.Value;
+	internal static bool IsConfigured => Configured is not null;
 
 	private readonly double cornerRadius;
 	private readonly double panelRadius;
@@ -54,7 +53,7 @@ internal sealed class CaelestiaStyle
 	private readonly Color pressed;
 	private readonly Color panel;
 	private readonly Color outline;
-	private Style? contextMenuStyle;
+	private bool resourcesInstalled;
 
 	private CaelestiaStyle(JsonElement settings)
 	{
@@ -112,9 +111,23 @@ internal sealed class CaelestiaStyle
 		}
 	}
 
-	public void ApplyResources()
+	public static void InstallResources()
 	{
-		var resources = XamlApplication.Current.Resources;
+		if (Configured is not { resourcesInstalled: false } style)
+			return;
+
+		var overlay = new ResourceDictionary();
+		overlay.ThemeDictionaries["Dark"] = style.CreateDarkResources();
+		// The stock dictionaries own Light and contrast, even when the app starts in either mode.
+		overlay.ThemeDictionaries["Light"] = new ResourceDictionary();
+		overlay.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+		XamlApplication.Current.Resources.MergedDictionaries.Add(overlay);
+		style.resourcesInstalled = true;
+	}
+
+	private ResourceDictionary CreateDarkResources()
+	{
+		var resources = new ResourceDictionary();
 		resources["ControlCornerRadius"] = new CornerRadius(cornerRadius);
 		resources["OverlayCornerRadius"] = new CornerRadius(panelRadius);
 		resources["GridViewThumbnailCornerRadius"] = new CornerRadius(cornerRadius / 2);
@@ -153,19 +166,28 @@ internal sealed class CaelestiaStyle
 		resources["GridViewItemBackgroundSelectedPointerOver"] = new SolidColorBrush(pressed);
 		resources["ListViewItemBackgroundSelected"] = new SolidColorBrush(selected);
 		resources["ListViewItemBackgroundSelectedPointerOver"] = new SolidColorBrush(pressed);
+		resources["CaelestiaMenuBackground"] = new SolidColorBrush(panel);
+		resources["CaelestiaMenuBorderBrush"] = new SolidColorBrush(outline);
+		resources["CaelestiaMenuBorderThickness"] = new Thickness(1);
+		resources["CaelestiaMenuPadding"] = new Thickness(padding / 2);
+		resources["CaelestiaUseRoundedLocationIcons"] = true;
+		return resources;
 	}
 
-	public Style ContextMenuStyle => contextMenuStyle ??= new Style(typeof(MenuFlyoutPresenter))
+	[DynamicWindowsRuntimeCast(typeof(ContentPresenter))]
+	[DynamicWindowsRuntimeCast(typeof(Style))]
+	public static ContentPresenter CreateLocationIconPresenter(FontIcon rounded, IconElement? stock)
 	{
-		Setters =
+		var host = new ContentPresenter { Content = stock };
+		// Tag is a live ThemeResource on this host (including contrast-only transitions).
+		host.RegisterPropertyChangedCallback(FrameworkElement.TagProperty, (sender, _) =>
 		{
-			new Setter(Control.BackgroundProperty, new SolidColorBrush(panel)),
-			new Setter(Control.BorderBrushProperty, new SolidColorBrush(outline)),
-			new Setter(Control.BorderThicknessProperty, new Thickness(1)),
-			new Setter(Control.CornerRadiusProperty, new CornerRadius(panelRadius)),
-			new Setter(Control.PaddingProperty, new Thickness(padding / 2)),
-		},
-	};
+			var presenter = (ContentPresenter)sender;
+			presenter.Content = presenter.Tag is true ? rounded : stock;
+		});
+		host.Style = (Style)XamlApplication.Current.Resources["CaelestiaLocationIconStyle"];
+		return host;
+	}
 
 	public FontIcon? SectionIcon(SectionType section)
 	{
@@ -203,7 +225,8 @@ internal sealed class CaelestiaStyle
 
 	public void AnimateEntrance(FrameworkElement element, float startingScale)
 	{
-		if (motionMilliseconds <= 0 || !SystemSettings.AnimationsEnabled || element.XamlRoot is null)
+		if (motionMilliseconds <= 0 || !SystemSettings.AnimationsEnabled || element.XamlRoot is null ||
+			element.ActualTheme != ElementTheme.Dark || Accessibility.HighContrast)
 			return;
 
 		var visual = ElementCompositionPreview.GetElementVisual(element);

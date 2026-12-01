@@ -223,7 +223,7 @@ namespace Files.App.Views
 			UpdateNavToolbarProperties();
 			LoadPaneChanged();
 			if (!ReferenceEquals(previousPane, e.CurrentInstance) && e.CurrentInstance is ShellPanesPage page)
-				CaelestiaStyle.Current?.AnimateEntrance(page, 0.992f);
+				CaelestiaStyle.Configured?.AnimateEntrance(page, 0.992f);
 
 			e.CurrentInstance.ContentChanged -= TabItemContent_ContentChanged;
 			e.CurrentInstance.ContentChanged += TabItemContent_ContentChanged;

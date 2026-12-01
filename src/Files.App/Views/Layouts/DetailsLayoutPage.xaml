@@ -394,7 +394,7 @@
 												HorizontalAlignment="Center"
 												VerticalAlignment="Center"
 												x:Load="{x:Bind LoadFileIcon, Mode=OneWay}"
-												CornerRadius="{StaticResource DetailsLayoutThumbnailCornerRadius}">
+												CornerRadius="{ThemeResource DetailsLayoutThumbnailCornerRadius}">
 												<Image
 													x:Name="Picture"
 													Source="{x:Bind FileImage, Mode=OneWay}"

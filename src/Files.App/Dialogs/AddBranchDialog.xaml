@@ -9,7 +9,7 @@
 	x:Name="AddBranch"
 	Title="{helpers:ResourceString Name=CreateNewBranch}"
 	Closing="ContentDialog_Closing"
-	CornerRadius="{StaticResource OverlayCornerRadius}"
+	CornerRadius="{ThemeResource OverlayCornerRadius}"
 	DefaultButton="Primary"
 	HighContrastAdjustment="None"
 	IsPrimaryButtonEnabled="{x:Bind ViewModel.IsBranchValid, Mode=OneWay}"

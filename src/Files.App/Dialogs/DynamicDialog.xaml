@@ -9,7 +9,7 @@
 	Title="{x:Bind ViewModel.TitleText, Mode=OneWay}"
 	CloseButtonClick="ContentDialog_CloseButtonClick"
 	CloseButtonText="{x:Bind ViewModel.CloseButtonText, Mode=OneWay}"
-	CornerRadius="{StaticResource OverlayCornerRadius}"
+	CornerRadius="{ThemeResource OverlayCornerRadius}"
 	DefaultButton="Primary"
 	HighContrastAdjustment="None"
 	IsPrimaryButtonEnabled="{x:Bind ViewModel.IsPrimaryButtonEnabled, Mode=OneWay}"

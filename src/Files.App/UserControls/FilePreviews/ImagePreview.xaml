@@ -12,7 +12,7 @@
 	<Border
 		HorizontalAlignment="Center"
 		VerticalAlignment="Center"
-		CornerRadius="{StaticResource ControlCornerRadius}">
+		CornerRadius="{ThemeResource ControlCornerRadius}">
 		<Viewbox StretchDirection="Both">
 
 			<Image Source="{x:Bind ViewModel.ImageSource, Mode=OneWay}" />

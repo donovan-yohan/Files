@@ -106,7 +106,7 @@ namespace Files.App.Helpers
 			if (appThemeFontFamily != Constants.Appearance.StandardFont)
 				service.SetAppThemeFontFamily(appThemeFontFamily);
 
-			CaelestiaStyle.Current?.ApplyResources();
+			CaelestiaStyle.InstallResources();
 			service.ApplyResources();
 		}
 	}

@@ -372,7 +372,7 @@
 								Background="Transparent"
 								BorderThickness="0"
 								Content="&#xE894;"
-								CornerRadius="{StaticResource ControlCornerRadius}"
+								CornerRadius="{ThemeResource ControlCornerRadius}"
 								FontFamily="{ThemeResource SymbolThemeFontFamily}"
 								FontSize="{StaticResource TextBoxIconFontSize}"
 								Foreground="{ThemeResource TextControlButtonForeground}"
