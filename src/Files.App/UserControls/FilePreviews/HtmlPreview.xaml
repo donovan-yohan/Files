@@ -14,7 +14,7 @@
 		x:Name="RootGrid"
 		HorizontalAlignment="Stretch"
 		VerticalAlignment="Stretch"
-		CornerRadius="{StaticResource ControlCornerRadius}">
+		CornerRadius="{ThemeResource ControlCornerRadius}">
 
 		<WebView2
 			x:Name="WebViewControl"

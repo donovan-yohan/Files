@@ -33,7 +33,7 @@
 						VerticalContentAlignment="Stretch"
 						AutomationProperties.Name="{x:Bind Item.Text, Mode=OneWay}"
 						Click="Button_Click"
-						CornerRadius="{StaticResource ControlCornerRadius}"
+						CornerRadius="{ThemeResource ControlCornerRadius}"
 						DataContext="{x:Bind}"
 						PointerPressed="Button_PointerPressed"
 						RightTapped="Button_RightTapped"

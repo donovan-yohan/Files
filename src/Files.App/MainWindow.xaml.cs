@@ -2,7 +2,6 @@
 // Licensed under the MIT License.
 
 using Microsoft.Extensions.Logging;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -36,10 +35,6 @@ namespace Files.App
 
 			ExtendsContentIntoTitleBar = true;
 			Title = "Files";
-			AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
-			AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-			AppWindow.TitleBar.ButtonPressedBackgroundColor = Colors.Transparent;
-			AppWindow.TitleBar.ButtonHoverBackgroundColor = Colors.Transparent;
 		}
 
 		private void InitializeWindowIcon()

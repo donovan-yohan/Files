@@ -81,23 +81,29 @@ namespace Files.App.Data.Items
 			=> path ?? throw new InvalidOperationException("The location path has not been initialized.");
 		protected override BulkConcurrentObservableCollection<INavigationControlItem> EnsureChildItems() => ChildItems ??= [];
 
-		public IconElement? IconElement
+		public FrameworkElement? IconElement
 		{
 			get
 			{
-				// CreateIconElement throws a catastrophic 0x8000FFFF on a null source, so wait for the icon to load before building one
-				if (icon is null)
-					return null;
-
-				var source = new ImageIconSource()
+				if (CaelestiaStyle.Configured is { } style)
 				{
-					ImageSource = icon
-				};
-				return source.CreateIconElement();
+					var styledIcon = IsHeader || Path == "Home"
+						? style.SectionIcon(Section)
+						: style.LocationIcon(Path, Section == SectionType.Pinned && !IsInvalid &&
+							Path is { } itemPath && System.IO.Path.IsPathRooted(itemPath) && !itemPath.EndsWith(ShellLibraryItem.EXTENSION, StringComparison.OrdinalIgnoreCase));
+					if (styledIcon is not null)
+						return CaelestiaStyle.CreateLocationIconPresenter(styledIcon, CreateStockIcon());
+				}
+
+				return CreateStockIcon();
 			}
 		}
 
-		FrameworkElement? ISidebarItemPresentationModel.IconElement => IconElement;
+		private IconElement? CreateStockIcon()
+		{
+			// CreateIconElement throws a catastrophic 0x8000FFFF on a null source, so wait for the icon to load before building one
+			return icon is null ? null : new ImageIconSource { ImageSource = icon }.CreateIconElement();
+		}
 
 		public bool SelectsOnInvoked { get; set; } = true;
 

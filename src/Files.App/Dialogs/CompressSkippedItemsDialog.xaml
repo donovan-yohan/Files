@@ -10,7 +10,7 @@
 	xmlns:vm="using:Files.App.ViewModels.Dialogs"
 	Title="{helpers:ResourceString Name=CompressSkippedItemsDialogTitle}"
 	CloseButtonText="{helpers:ResourceString Name=Cancel}"
-	CornerRadius="{StaticResource OverlayCornerRadius}"
+	CornerRadius="{ThemeResource OverlayCornerRadius}"
 	DefaultButton="Primary"
 	HighContrastAdjustment="None"
 	PrimaryButtonText="{helpers:ResourceString Name=Skip}"

@@ -54,8 +54,12 @@ namespace Files.App.Helpers.ContextFlyouts
 		public IList<MenuFlyoutItemBase> Items
 			=> Flyout.Items;
 
+		[DynamicWindowsRuntimeCast(typeof(Style))]
 		public FastContextFlyout()
 		{
+			if (CaelestiaStyle.IsConfigured)
+				Flyout.MenuFlyoutPresenterStyle = (Style)App.Current.Resources["CaelestiaContextMenuPresenterStyle"];
+
 			Flyout.Opening += (sender, e) => App.LastOpenedFlyout = Flyout;
 			Flyout.Opened += Flyout_Opened;
 			Flyout.Closed += Flyout_Closed;
@@ -678,6 +682,8 @@ namespace Files.App.Helpers.ContextFlyouts
 						FinalizePrimaryRowPosition();
 					}
 				}
+
+				CaelestiaStyle.Configured?.AnimateEntrance(presenter, 0.955f);
 			}
 			catch (Exception ex)
 			{

@@ -204,7 +204,7 @@
 								BorderBrush="{ThemeResource ExpanderChevronBorderBrush}"
 								BorderThickness="{ThemeResource ExpanderChevronBorderThickness}"
 								ColumnSpacing="4"
-								CornerRadius="{StaticResource ControlCornerRadius}">
+								CornerRadius="{ThemeResource ControlCornerRadius}">
 								<Grid.ColumnDefinitions>
 									<ColumnDefinition Width="Auto" />
 									<ColumnDefinition Width="Auto" />

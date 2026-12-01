@@ -46,7 +46,7 @@
 					Background="{ThemeResource ControlFillColorDefaultBrush}"
 					BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
 					BorderThickness="1"
-					CornerRadius="{StaticResource ControlCornerRadius}">
+					CornerRadius="{ThemeResource ControlCornerRadius}">
 					<Grid.RowDefinitions>
 						<RowDefinition Height="Auto" />
 						<RowDefinition Height="*" />

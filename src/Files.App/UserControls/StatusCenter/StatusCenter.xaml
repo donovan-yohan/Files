@@ -79,7 +79,7 @@
 						Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
 						BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
 						BorderThickness="1"
-						CornerRadius="{StaticResource OverlayCornerRadius}">
+						CornerRadius="{ThemeResource OverlayCornerRadius}">
 						<Grid.RowDefinitions>
 							<RowDefinition Height="Auto" />
 							<RowDefinition Height="Auto" />

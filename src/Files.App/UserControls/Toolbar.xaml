@@ -1,4 +1,4 @@
-﻿<!--  Copyright (c) Files Community. Licensed under the MIT License.  -->
+<!--  Copyright (c) Files Community. Licensed under the MIT License.  -->
 <UserControl
 	x:Class="Files.App.UserControls.Toolbar"
 	xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -44,7 +44,7 @@
 				x:Key="Local.RadioToggleButtonStyle"
 				BasedOn="{StaticResource DefaultToggleButtonStyle}"
 				TargetType="RadioButton">
-				<Setter Target="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+				<Setter Target="CornerRadius" Value="{ThemeResource ControlCornerRadius}" />
 				<Setter Target="VerticalContentAlignment" Value="Center" />
 				<Setter Target="HorizontalContentAlignment" Value="Center" />
 				<Setter Target="Width" Value="76" />
@@ -60,7 +60,7 @@
 		BackgroundSizing="InnerBorderEdge"
 		BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
 		BorderThickness="1"
-		CornerRadius="8">
+		CornerRadius="{ThemeResource App.Theme.Toolbar.CornerRadius}">
 		<Grid.ColumnDefinitions>
 			<ColumnDefinition Width="*" />
 			<ColumnDefinition Width="Auto" />

@@ -1,7 +1,8 @@
-﻿// Copyright (c) Files Community
+// Copyright (c) Files Community
 // Licensed under the MIT License.
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 
 namespace Files.App.Services
@@ -11,6 +12,8 @@ namespace Files.App.Services
 	{
 		private IAppThemeModeService AppThemeModeService { get; } = Ioc.Default.GetRequiredService<IAppThemeModeService>();
 		private IUserSettingsService UserSettingsService { get; } = Ioc.Default.GetRequiredService<IUserSettingsService>();
+
+		private (ResourceDictionary Dark, ResourceDictionary Light)? surfaceOverrides;
 
 		public ResourcesService()
 		{
@@ -33,14 +36,18 @@ namespace Files.App.Services
 				nameof(IAppearanceSettingsService.AppThemeFontFamily)))
 				return;
 
-			// Remove local overrides so resetting a shared setting restores the theme defaults too.
+			// Remove overrides from each scope before reloading the saved settings.
 			foreach (var key in new[]
 			{
 				"App.Theme.BackgroundBrush", "App.Theme.AddressBar.BackgroundBrush", "TabViewItemHeaderBackgroundSelected",
 				"App.Theme.Toolbar.BackgroundBrush", "App.Theme.Sidebar.BackgroundBrush", "App.Theme.FileArea.BackgroundBrush",
 				"App.Theme.FileArea.SecondaryBackgroundBrush", "App.Theme.InfoPane.BackgroundBrush", "ContentControlThemeFontFamily",
 			})
+			{
 				Application.Current.Resources.Remove(key);
+				surfaceOverrides?.Dark.Remove(key);
+				surfaceOverrides?.Light.Remove(key);
+			}
 			this.LoadAppResources(UserSettingsService.AppearanceSettingsService);
 		}
 
@@ -56,52 +63,85 @@ namespace Files.App.Services
 		/// <inheritdoc/>
 		public void SetAppThemeBackgroundColor(Color appThemeBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.BackgroundBrush"] = appThemeBackgroundColor;
+			SetSurfaceColor("App.Theme.BackgroundBrush", appThemeBackgroundColor);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeAddressBarBackgroundColor(Color appThemeAddressBarBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.AddressBar.BackgroundBrush"] = appThemeAddressBarBackgroundColor;
+			SetSurfaceColor("App.Theme.AddressBar.BackgroundBrush", appThemeAddressBarBackgroundColor);
 
-			// Overrides the selected tab background to match the address bar
-			Application.Current.Resources["TabViewItemHeaderBackgroundSelected"] = appThemeAddressBarBackgroundColor;
+			// Keep the stock profile's tab match in normal themes only.
+			if (!CaelestiaStyle.IsConfigured)
+			{
+				const string key = "TabViewItemHeaderBackgroundSelected";
+				var overrides = GetSurfaceOverrides();
+				overrides.Dark[key] = appThemeAddressBarBackgroundColor;
+				overrides.Light[key] = appThemeAddressBarBackgroundColor;
+			}
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeToolbarBackgroundColor(Color appThemeToolbarBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.Toolbar.BackgroundBrush"] = appThemeToolbarBackgroundColor;
+			SetSurfaceColor("App.Theme.Toolbar.BackgroundBrush", appThemeToolbarBackgroundColor);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeSidebarBackgroundColor(Color appThemeSidebarBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.Sidebar.BackgroundBrush"] = appThemeSidebarBackgroundColor;
+			SetSurfaceColor("App.Theme.Sidebar.BackgroundBrush", appThemeSidebarBackgroundColor);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeFileAreaBackgroundColor(Color appThemeFileAreaBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.FileArea.BackgroundBrush"] = appThemeFileAreaBackgroundColor;
+			SetSurfaceColor("App.Theme.FileArea.BackgroundBrush", appThemeFileAreaBackgroundColor);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeFileAreaSecondaryBackgroundColor(Color appThemeFileAreaSecondaryBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.FileArea.SecondaryBackgroundBrush"] = appThemeFileAreaSecondaryBackgroundColor;
+			SetSurfaceColor("App.Theme.FileArea.SecondaryBackgroundBrush", appThemeFileAreaSecondaryBackgroundColor);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeInfoPaneBackgroundColor(Color appThemeInfoPaneBackgroundColor)
 		{
-			Application.Current.Resources["App.Theme.InfoPane.BackgroundBrush"] = appThemeInfoPaneBackgroundColor;
+			SetSurfaceColor("App.Theme.InfoPane.BackgroundBrush", appThemeInfoPaneBackgroundColor);
+		}
+
+		private void SetSurfaceColor(string key, Color color)
+		{
+			if (CaelestiaStyle.IsConfigured)
+				GetSurfaceOverrides().Dark[key] = new SolidColorBrush(color);
+			else
+				Application.Current.Resources[key] = color;
+		}
+
+		private (ResourceDictionary Dark, ResourceDictionary Light) GetSurfaceOverrides()
+		{
+			if (surfaceOverrides is { } overrides)
+				return overrides;
+
+			var dark = new ResourceDictionary();
+			var light = new ResourceDictionary();
+			var dictionary = new ResourceDictionary();
+			dictionary.ThemeDictionaries["Dark"] = dark;
+			dictionary.ThemeDictionaries["Light"] = light;
+			// Never fall back to saved normal-theme colors in contrast.
+			dictionary.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+			Application.Current.Resources.MergedDictionaries.Add(dictionary);
+			surfaceOverrides = (dark, light);
+			return (dark, light);
 		}
 
 		/// <inheritdoc/>
 		public void SetAppThemeFontFamily(string contentControlThemeFontFamily)
 		{
-			Application.Current.Resources["ContentControlThemeFontFamily"] = contentControlThemeFontFamily;
+			Application.Current.Resources["ContentControlThemeFontFamily"] = CaelestiaStyle.IsConfigured
+				? new FontFamily(contentControlThemeFontFamily)
+				: contentControlThemeFontFamily;
 		}
 
 		/// <inheritdoc/>

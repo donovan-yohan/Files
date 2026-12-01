@@ -3,6 +3,7 @@
 
 using Microsoft.Extensions.Logging;
 using Microsoft.UI;
+using Microsoft.UI.System;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -18,6 +19,7 @@ namespace Files.App.Services
 		private IUserSettingsService UserSettingsService { get; } = Ioc.Default.GetRequiredService<IUserSettingsService>();
 
 		private UISettings UISettings { get; } = new();
+		private readonly Dictionary<Window, ThemeSettings> captionThemeSettings = [];
 
 		/// <inheritdoc/>
 		public ElementTheme AppThemeMode
@@ -82,31 +84,47 @@ namespace Files.App.Services
 			try
 			{
 				window ??= MainWindow.Instance;
-				titleBar ??= window.AppWindow?.TitleBar;
+				var appWindow = window.AppWindow;
+				titleBar ??= appWindow?.TitleBar;
 				rootTheme ??= AppThemeMode;
 
 				if (window.Content is FrameworkElement rootElement)
 					rootElement.RequestedTheme = (ElementTheme)rootTheme;
 
-				if (titleBar is not null)
+				if (titleBar is not null && appWindow is not null)
 				{
-					titleBar.ButtonBackgroundColor = Colors.Transparent;
-					titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+					var highContrast = GetCaptionThemeSettings(window, appWindow).HighContrast;
+					if (window is MainWindow)
+						titleBar.ButtonPressedBackgroundColor = highContrast ? null : Colors.Transparent;
 
-					switch (rootTheme)
+					if (highContrast)
 					{
-						case ElementTheme.Default:
-							titleBar.ButtonHoverBackgroundColor = (Color)Application.Current.Resources["SystemBaseLowColor"];
-							titleBar.ButtonForegroundColor = (Color)Application.Current.Resources["SystemBaseHighColor"];
-							break;
-						case ElementTheme.Light:
-							titleBar.ButtonHoverBackgroundColor = Color.FromArgb(51, 0, 0, 0);
-							titleBar.ButtonForegroundColor = Colors.Black;
-							break;
-						case ElementTheme.Dark:
-							titleBar.ButtonHoverBackgroundColor = Color.FromArgb(51, 255, 255, 255);
-							titleBar.ButtonForegroundColor = Colors.White;
-							break;
+						// Clear only our color overrides; keep the custom title bar and drag regions.
+						titleBar.ButtonBackgroundColor = null;
+						titleBar.ButtonInactiveBackgroundColor = null;
+						titleBar.ButtonHoverBackgroundColor = null;
+						titleBar.ButtonForegroundColor = null;
+					}
+					else
+					{
+						titleBar.ButtonBackgroundColor = Colors.Transparent;
+						titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+
+						switch (rootTheme)
+						{
+							case ElementTheme.Default:
+								titleBar.ButtonHoverBackgroundColor = (Color)Application.Current.Resources["SystemBaseLowColor"];
+								titleBar.ButtonForegroundColor = (Color)Application.Current.Resources["SystemBaseHighColor"];
+								break;
+							case ElementTheme.Light:
+								titleBar.ButtonHoverBackgroundColor = Color.FromArgb(51, 0, 0, 0);
+								titleBar.ButtonForegroundColor = Colors.Black;
+								break;
+							case ElementTheme.Dark:
+								titleBar.ButtonHoverBackgroundColor = Color.FromArgb(51, 255, 255, 255);
+								titleBar.ButtonForegroundColor = Colors.White;
+								break;
+						}
 					}
 				}
 
@@ -123,6 +141,37 @@ namespace Files.App.Services
 			}
 		}
 
+		[DynamicWindowsRuntimeCast(typeof(FrameworkElement))]
+		private ThemeSettings GetCaptionThemeSettings(Window window, AppWindow appWindow)
+		{
+			if (captionThemeSettings.TryGetValue(window, out var existing))
+				return existing;
+
+			var themeSettings = ThemeSettings.CreateForWindowId(appWindow.Id);
+			var dispatcher = window.DispatcherQueue;
+			captionThemeSettings.Add(window, themeSettings);
+			themeSettings.Changed += OnChanged;
+			appWindow.Destroying += OnDestroying;
+			return themeSettings;
+
+			void OnChanged(ThemeSettings sender, object args)
+			{
+				dispatcher.TryEnqueue(() =>
+				{
+					if (captionThemeSettings.TryGetValue(window, out var current) && current == themeSettings &&
+						(window is not MainWindow || !App.AppModel.IsMainWindowClosed))
+						SetAppThemeMode(window, rootTheme: (window.Content as FrameworkElement)?.RequestedTheme, callThemeModeChangedEvent: false);
+				});
+			}
+
+			void OnDestroying(AppWindow sender, object args)
+			{
+				captionThemeSettings.Remove(window);
+				themeSettings.Changed -= OnChanged;
+				sender.Destroying -= OnDestroying;
+			}
+		}
+
 		private void UserSettingsService_OnSettingChangedEvent(object? sender, SettingChangedEventArgs e)
 		{
 			if (e.SettingName == nameof(IAppearanceSettingsService.AppThemeMode))
@@ -133,7 +182,8 @@ namespace Files.App.Services
 		{
 			await MainWindow.Instance.DispatcherQueue.EnqueueOrInvokeAsync(() =>
 			{
-				SetAppThemeMode();
+				if (!App.AppModel.IsMainWindowClosed)
+					SetAppThemeMode();
 			});
 		}
 	}

@@ -17,7 +17,7 @@
 			Modifiers="Menu" />
 	</UserControl.KeyboardAccelerators>
 
-	<Border CornerRadius="{StaticResource ControlCornerRadius}">
+	<Border CornerRadius="{ThemeResource ControlCornerRadius}">
 
 		<MediaPlayerElement
 			x:Name="PlayerContext"

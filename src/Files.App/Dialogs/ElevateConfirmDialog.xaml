@@ -10,7 +10,7 @@
 	Title="{helpers:ResourceString Name=ElevateConfirmDialog/Title}"
 	CloseButtonText="{helpers:ResourceString Name=No}"
 	Content="{helpers:ResourceString Name=ElevateConfirmDialog/Content}"
-	CornerRadius="{StaticResource OverlayCornerRadius}"
+	CornerRadius="{ThemeResource OverlayCornerRadius}"
 	DefaultButton="None"
 	HighContrastAdjustment="None"
 	PrimaryButtonText="{helpers:ResourceString Name=Yes}"
