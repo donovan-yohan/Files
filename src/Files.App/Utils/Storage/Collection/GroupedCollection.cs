@@ -50,13 +50,7 @@ namespace Files.App.Utils.Storage
 		private void GroupedCollection_PropertyChanged(object? sender, PropertyChangedEventArgs e)
 		{
 			if (e.PropertyName == nameof(Count))
-			{
-				Model.CountText = string.Format(
-					Count > 1
-						? Strings.GroupItemsCount_Plural.GetLocalizedResource()
-						: Strings.GroupItemsCount_Singular.GetLocalizedResource(),
-					Count);
-			}
+				Model.SetItemCount(Count);
 		}
 
 		public void InitializeExtendedGroupHeaderInfoAsync()

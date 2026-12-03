@@ -104,10 +104,6 @@ namespace Files.App.Utils.Storage
 
 				if (gp is not null)
 				{
-					// Defer count updates for new groups until the enclosing bulk reset.
-					if (isBulkOperationStarted && !gp.IsBulkOperationStarted && GroupedCollection?.IsBulkOperationStarted == true)
-						gp.BeginBulkOperation();
-
 					gp.Add(item);
 					gp.IsSorted = false;
 				}

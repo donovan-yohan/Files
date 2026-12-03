@@ -31,12 +31,36 @@ namespace Files.App.Utils.Storage
 		}
 
 		private string? countText;
+		private int? pendingItemCount;
 
 		public string? CountText
 		{
-			get => countText;
-			set => SetPropertyWithUpdateDelay(ref countText, value);
+			get => pendingItemCount is int count ? FormatItemCount(count) : countText;
+			set
+			{
+				pendingItemCount = null;
+				SetPropertyWithUpdateDelay(ref countText, value);
+			}
 		}
+
+		internal void SetItemCount(int count)
+		{
+			// Keep only the latest count while the header is already deferring notifications.
+			if (deferPropChangedNotifs)
+			{
+				if (pendingItemCount is null && !changedPropQueue.Contains(nameof(CountText)))
+					changedPropQueue.Add(nameof(CountText));
+				pendingItemCount = count;
+			}
+			else
+			{
+				CountText = FormatItemCount(count);
+			}
+		}
+
+		private static string FormatItemCount(int count) => string.Format(
+			count > 1 ? Strings.GroupItemsCount_Plural.GetLocalizedResource() : Strings.GroupItemsCount_Singular.GetLocalizedResource(),
+			count);
 
 		private bool showCountTextBelow;
 
@@ -97,6 +121,12 @@ namespace Files.App.Utils.Storage
 			{
 				return;
 			}
+			if (pendingItemCount is int count)
+			{
+				countText = FormatItemCount(count);
+				pendingItemCount = null;
+			}
+
 			deferPropChangedNotifs = false;
 			if (triggerUpdates)
 			{
