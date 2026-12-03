@@ -11,6 +11,8 @@ namespace Files.App.Utils.Storage
 	public partial class BulkConcurrentObservableCollection<T> : INotifyCollectionChanged, INotifyPropertyChanged, ICollection<T>, IList<T>, ICollection, IList
 	{
 		protected bool isBulkOperationStarted;
+
+		internal bool IsBulkOperationStarted => isBulkOperationStarted;
 		private readonly object syncRoot = new object();
 		private readonly List<T> collection = [];
 
