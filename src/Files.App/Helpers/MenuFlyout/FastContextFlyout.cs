@@ -620,6 +620,7 @@ namespace Files.App.Helpers.ContextFlyouts
 		[DynamicWindowsRuntimeCast(typeof(FrameworkElement))]
 		private void Flyout_Opened(object? sender, object e)
 		{
+			// Leave popup animation to WinUI. Scaling its presenter separately can offset pointer hit targets.
 			try
 			{
 				if (Flyout.XamlRoot is null)
@@ -682,8 +683,6 @@ namespace Files.App.Helpers.ContextFlyouts
 						FinalizePrimaryRowPosition();
 					}
 				}
-
-				CaelestiaStyle.Configured?.AnimateEntrance(presenter, 0.955f);
 			}
 			catch (Exception ex)
 			{
