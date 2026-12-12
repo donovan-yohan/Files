@@ -116,6 +116,9 @@ namespace Files.App.Utils.Storage
 
 			try
 			{
+				if (token.IsCancellationRequested)
+					return;
+
 				if (MaxItemCount > 0)
 					await LoadSuggestionIconsAsync(results, token);
 				else
@@ -140,6 +143,9 @@ namespace Files.App.Utils.Storage
 			{
 				foreach (var drive in drivesViewModel.Drives.ToList().Cast<DriveItem>().Where(x => !x.IsNetwork))
 				{
+					if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
+						return;
+
 					await AddItemsAsync(drive.Path!, results, token);
 				}
 			}
@@ -174,7 +180,7 @@ namespace Files.App.Utils.Storage
 
 		private void AddResult(IList<ListedItem> results, ListedItem item, CancellationToken token)
 		{
-			if (token.IsCancellationRequested)
+			if (token.IsCancellationRequested || (MaxItemCount > 0 && results.Count >= MaxItemCount))
 				return;
 
 			results.Add(item);
@@ -278,8 +284,12 @@ namespace Files.App.Utils.Storage
 
 		private Task LoadSuggestionIconsAsync(IList<ListedItem> results, CancellationToken token)
 		{
-			return Task.WhenAll(results.Where(x => x.FileImage is null).Select(async item =>
+			var suggestions = results.TakeWhile((_, index) => index < MaxItemCount && !token.IsCancellationRequested);
+			return Task.WhenAll(suggestions.Where(x => x.FileImage is null).Select(async item =>
 			{
+				if (token.IsCancellationRequested)
+					return;
+
 				var iconResult = await FileThumbnailHelper.GetIconAsync(
 					item.GetRequiredPath(),
 					Constants.ShellIconSizes.Small,
@@ -291,7 +301,10 @@ namespace Files.App.Utils.Storage
 
 				await DispatcherQueue.EnqueueOrInvokeAsync(async () =>
 				{
-					if (await iconResult.ToBitmapAsync() is { } bitmapImage)
+					if (token.IsCancellationRequested)
+						return;
+
+					if (await iconResult.ToBitmapAsync() is { } bitmapImage && !token.IsCancellationRequested)
 						item.FileImage = bitmapImage;
 				});
 			}));
@@ -301,6 +314,9 @@ namespace Files.App.Utils.Storage
 		{
 			foreach (var folder in library.Folders)
 			{
+				if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
+					return;
+
 				await AddItemsAsync(folder, results, token);
 			}
 		}
@@ -409,6 +425,9 @@ namespace Files.App.Utils.Storage
 
 		private async Task SearchTagsAsync(string folder, IList<ListedItem> results, CancellationToken token)
 		{
+			if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
+				return;
+
 			var expression = ParseTagQuery(AQSQuery);
 
 			if (expression.OrGroups.Count == 0)
@@ -417,15 +436,18 @@ namespace Files.App.Utils.Storage
 			}
 
 			var dbInstance = FileTagsHelper.GetDbInstance();
-			var matches = (await dbInstance.GetAllUnderPathAsync(folder))
-				.Where(x => MatchesTagExpression(x.Tags, expression));
-			if (string.IsNullOrEmpty(folder))
-				matches = matches.Where(x => !StorageTrashBinService.IsUnderTrashBin(x.FilePath));
+			var taggedFiles = await dbInstance.GetAllUnderPathAsync(folder);
+			if (token.IsCancellationRequested)
+				return;
 
-			foreach (var match in matches)
+			foreach (var match in taggedFiles)
 			{
 				if (token.IsCancellationRequested)
 					return;
+
+				if (!MatchesTagExpression(match.Tags, expression) ||
+					(string.IsNullOrEmpty(folder) && StorageTrashBinService.IsUnderTrashBin(match.FilePath)))
+					continue;
 
 				(FindCloseSafeHandle? hFile, WIN32_FIND_DATAW findData) = await Task.Run(() =>
 				{
@@ -437,7 +459,7 @@ namespace Files.App.Utils.Storage
 							&findDataTsk, FINDEX_SEARCH_OPS.FindExSearchNameMatch, FIND_FIRST_EX_FLAGS.FIND_FIRST_EX_LARGE_FETCH);
 					}
 					return (hFileTsk, findDataTsk);
-				}).WithTimeoutAsync(TimeSpan.FromSeconds(5));
+				}, token).WithTimeoutAsync(TimeSpan.FromSeconds(5));
 				if (token.IsCancellationRequested)
 				{
 					hFile?.Dispose();
@@ -472,7 +494,13 @@ namespace Files.App.Utils.Storage
 					try
 					{
 						IStorageItem? item = (await GetStorageFileAsync(match.FilePath)).Result;
+						if (token.IsCancellationRequested)
+							return;
+
 						item ??= (await GetStorageFolderAsync(match.FilePath)).Result;
+						if (token.IsCancellationRequested)
+							return;
+
 						item = item
 							?? throw new InvalidOperationException($"The search item '{match.FilePath}' could not be opened.");
 						if (!item.Name.StartsWith('.') || UserSettingsService.FoldersSettingsService.ShowDotFiles)
@@ -485,6 +513,10 @@ namespace Files.App.Utils.Storage
 						App.Logger.LogWarning(ex, "Error creating ListedItem from StorageItem");
 					}
 				}
+
+				// Missing or filtered entries do not consume a suggestion slot.
+				if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
+					return;
 			}
 		}
 
@@ -497,6 +529,9 @@ namespace Files.App.Utils.Storage
 			else
 			{
 				var workingFolder = await GetStorageFolderAsync(folder);
+				if (token.IsCancellationRequested)
+					return;
+
 				var storageFolder = workingFolder ? workingFolder.Result : null;
 
 				if (IsAQSQuery)
@@ -521,7 +556,8 @@ namespace Files.App.Utils.Storage
 					hiddenOnlyFromWin32 = results.Count != countBefore;
 				}
 
-				await SearchWithWin32Async(folder, hiddenOnlyFromWin32, results, token);
+				if (!token.IsCancellationRequested && GetRemainingItemCount(results) > 0)
+					await SearchWithWin32Async(folder, hiddenOnlyFromWin32, results, token);
 			}
 		}
 

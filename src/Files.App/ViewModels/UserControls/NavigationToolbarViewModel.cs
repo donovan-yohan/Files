@@ -48,7 +48,7 @@ namespace Files.App.ViewModels.UserControls
 		private string? _dragOverPath;
 		private bool _lockFlag;
 		private PointerRoutedEventArgs? _pointerRoutedEventArgs;
-		private CancellationTokenSource _suggestSearchCTS = new();
+		private CancellationTokenSource? _suggestSearchCTS;
 		private CancellationTokenSource _pathModeSuggestionsCTS = new();
 		private IReadOnlyList<FolderAliasItem>? _measuredAliases;
 		private double _aliasNameWidth;
@@ -232,6 +232,9 @@ namespace Files.App.ViewModels.UserControls
 			get => _OmnibarSearchModeText;
 			set
 			{
+				if (_OmnibarSearchModeText != value)
+					CancelSuggestionSearch();
+
 				if (!SetProperty(ref _OmnibarSearchModeText, value) ||
 					value is null ||
 					!UserSettingsService.GeneralSettingsService.EnableNaturalLanguageSearch ||
@@ -256,7 +259,17 @@ namespace Files.App.ViewModels.UserControls
 		private List<SettingsSearchResult>? _settingsSearchIndex;
 
 		private string _OmnibarCurrentSelectedModeName = OmnibarPathModeName;
-		public string OmnibarCurrentSelectedModeName { get => _OmnibarCurrentSelectedModeName; set => SetProperty(ref _OmnibarCurrentSelectedModeName, value); }
+		public string OmnibarCurrentSelectedModeName
+		{
+			get => _OmnibarCurrentSelectedModeName;
+			set
+			{
+				if (value != OmnibarSearchModeName)
+					CancelSuggestionSearch();
+
+				SetProperty(ref _OmnibarCurrentSelectedModeName, value);
+			}
+		}
 
 		private CurrentInstanceViewModel? _InstanceViewModel;
 		public CurrentInstanceViewModel InstanceViewModel
@@ -285,6 +298,7 @@ namespace Files.App.ViewModels.UserControls
 		{
 			if (e.PropertyName is nameof(CurrentInstanceViewModel.IsPageTypeSettings))
 			{
+				CancelSuggestionSearch();
 				OnPropertyChanged(nameof(OmnibarSearchModePlaceholder));
 				OnPropertyChanged(nameof(IsNaturalLanguageSearchAvailable));
 
@@ -1353,7 +1367,8 @@ namespace Files.App.ViewModels.UserControls
 
 		public async Task PopulateOmnibarSuggestionsForSearchMode()
 		{
-			if (_isDisposed || ContentPageContext.ShellPage is null)
+			CancelSuggestionSearch();
+			if (_isDisposed || ContentPageContext.ShellPage is not { } page)
 				return;
 
 			if (InstanceViewModel?.IsPageTypeSettings == true)
@@ -1362,62 +1377,111 @@ namespace Files.App.ViewModels.UserControls
 				return;
 			}
 
-			_suggestSearchCTS.Cancel();
-			_suggestSearchCTS = new CancellationTokenSource();
-			var token = _suggestSearchCTS.Token;
+			using var request = new CancellationTokenSource();
+			_suggestSearchCTS = request;
+			var token = request.Token;
+			var query = OmnibarSearchModeText;
+			var shellViewModel = page.ShellViewModel;
+			var folder = shellViewModel?.WorkingDirectory;
 
-			UpdateSearchQuerySuggestion();
+			bool IsCurrentRequest() => !token.IsCancellationRequested && _suggestSearchCTS == request &&
+				ContentPageContext.ShellPage == page && page.ShellViewModel == shellViewModel &&
+				shellViewModel?.WorkingDirectory == folder;
 
-			List<SuggestionModel> newSuggestions = [];
-
-			if (string.IsNullOrWhiteSpace(OmnibarSearchModeText))
+			void OnPageChanged(object? sender, PropertyChangedEventArgs e)
 			{
-				var previousSearchQueries = UserSettingsService.GeneralSettingsService.PreviousSearchQueriesList;
-				if (previousSearchQueries is not null)
-					newSuggestions.AddRange(previousSearchQueries.Select(query => new SuggestionModel(query, true)));
+				if (_suggestSearchCTS == request && e.PropertyName == nameof(IContentPageContext.ShellPage) && ContentPageContext.ShellPage != page)
+					request.Cancel();
 			}
-			else
+
+			void OnDirectoryChanged(object? sender, WorkingDirectoryModifiedEventArgs e)
 			{
-				try
+				if (_suggestSearchCTS == request && e.Path != folder)
+					request.Cancel();
+			}
+
+			ContentPageContext.PropertyChanged += OnPageChanged;
+			if (shellViewModel is not null)
+				shellViewModel.WorkingDirectoryModified += OnDirectoryChanged;
+
+			try
+			{
+				UpdateSearchQuerySuggestion();
+				if (!IsCurrentRequest())
+					return;
+
+				List<SuggestionModel> newSuggestions = [];
+				if (string.IsNullOrWhiteSpace(query))
+				{
+					var previousSearchQueries = UserSettingsService.GeneralSettingsService.PreviousSearchQueriesList;
+					if (previousSearchQueries is not null)
+						newSuggestions.AddRange(previousSearchQueries.Select(previous => new SuggestionModel(previous, true)));
+				}
+				else
 				{
 					await Task.Delay(200, token);
-					var shellViewModel = ContentPageContext.ShellPage?.ShellViewModel
-						?? throw new InvalidOperationException("The current shell page does not have a view model.");
+					if (!IsCurrentRequest())
+						return;
+					if (shellViewModel is null)
+						throw new InvalidOperationException("The current shell page does not have a view model.");
 
 					var search = new FolderSearch
 					{
-						Query = OmnibarSearchModeText,
-						Folder = shellViewModel.WorkingDirectory,
-						MaxItemCount = 10,
+						Query = query,
+						Folder = folder,
+						MaxItemCount = MaxSuggestionsCount,
 					};
 
 					var results = new List<ListedItem>();
 					await search.SearchAsync(results, token);
+					if (!IsCurrentRequest())
+						return;
+
 					newSuggestions.AddRange(results.Select(result => new SuggestionModel(result)));
 				}
-				catch (OperationCanceledException)
-				{
-					return;
-				}
+
+				if (IsCurrentRequest())
+					ApplySearchSuggestions(newSuggestions, token);
 			}
+			catch (OperationCanceledException)
+			{
+			}
+			finally
+			{
+				ContentPageContext.PropertyChanged -= OnPageChanged;
+				if (shellViewModel is not null)
+					shellViewModel.WorkingDirectoryModified -= OnDirectoryChanged;
+				if (_suggestSearchCTS == request)
+					_suggestSearchCTS = null;
+			}
+		}
 
-			if (token.IsCancellationRequested)
-				return;
-
+		private void ApplySearchSuggestions(List<SuggestionModel> newSuggestions, CancellationToken token)
+		{
 			// Remove outdated suggestions
 			var toRemove = OmnibarSearchModeSuggestionItems
 				.Where(existing => !existing.IsSearchQuery && !newSuggestions.Any(newItem => newItem.ItemPath == existing.ItemPath))
 				.ToList();
 
 			foreach (var item in toRemove)
+			{
+				if (token.IsCancellationRequested)
+					return;
+
 				OmnibarSearchModeSuggestionItems.Remove(item);
+			}
 
 			// Add new suggestions
 			var toAdd = newSuggestions
 				.Where(newItem => !OmnibarSearchModeSuggestionItems.Any(existing => existing.ItemPath == newItem.ItemPath));
 
 			foreach (var item in toAdd)
+			{
+				if (token.IsCancellationRequested)
+					return;
+
 				OmnibarSearchModeSuggestionItems.Add(item);
+			}
 		}
 
 		private void UpdateSearchQuerySuggestion()
@@ -1489,8 +1553,7 @@ namespace Files.App.ViewModels.UserControls
 
 		public void CancelSuggestionSearch()
 		{
-			if (!_isDisposed)
-				_suggestSearchCTS.Cancel();
+			_suggestSearchCTS?.Cancel();
 		}
 
 		// Disposer
@@ -1501,8 +1564,7 @@ namespace Files.App.ViewModels.UserControls
 				return;
 
 			_isDisposed = true;
-			_suggestSearchCTS.Cancel();
-			_suggestSearchCTS.Dispose();
+			CancelSuggestionSearch();
 			_pathModeSuggestionsCTS.Cancel();
 			_dragOverTimer?.Stop();
 			_dragOverTimer = null;
