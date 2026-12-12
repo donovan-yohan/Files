@@ -176,6 +176,7 @@ namespace Files.App.Views.Layouts
 		protected override void ItemManipulationModel_ScrollToTopInvoked(object? sender, EventArgs e)
 		{
 			ContentScroller?.ChangeView(null, 0, null, true);
+			ResetKeyboardFocusPosition();
 		}
 
 		[DynamicWindowsRuntimeCast(typeof(ListViewItem))]
@@ -499,7 +500,7 @@ namespace Files.App.Views.Layouts
 		[DynamicWindowsRuntimeCast(typeof(TextBlock))]
 		protected override void EndRename(TextBox textBox)
 		{
-			ListViewItem? listViewItem = FileList.ContainerFromItem(RenamingItem) as ListViewItem;
+			ListViewItem? listViewItem = (FileList.ContainerFromItem(RenamingItem) ?? FindRenameContainer(textBox)) as ListViewItem;
 
 			if (textBox is null || listViewItem is null)
 			{
@@ -614,6 +615,11 @@ namespace Files.App.Views.Layouts
 						e.Handled = true;
 					}
 				}
+			}
+			else if (e.Key == VirtualKey.End && !e.KeyStatus.IsMenuKeyDown && !isHeaderFocused && !isFooterFocused)
+			{
+				// The list doesn't always scroll to the last item when it isn't loaded yet
+				ContentScroller?.ChangeView(null, ContentScroller.ScrollableHeight, null, true);
 			}
 		}
 
@@ -771,7 +777,7 @@ namespace Files.App.Views.Layouts
 			else if (item != null && item.PrimaryItemAttribute == StorageItemTypes.Folder && !UserSettingsService.FoldersSettingsService.OpenFoldersWithSingleClick.ShouldOpenWithSingleClick(e.PointerDeviceType))
 				await OpenItem(item);
 			else if (item == null && UserSettingsService.FoldersSettingsService.DoubleClickToGoUp)
-				await Commands.NavigateUp.ExecuteAsync();
+				ParentShellPageInstance?.Up_Click();
 
 			ResetRenameDoubleClick();
 		}
@@ -1795,21 +1801,8 @@ namespace Files.App.Views.Layouts
 			if (sender is not FrameworkElement { DataContext: ListedItem item })
 				return;
 
-			item.IsCalculatingSize = true;
-			var sizeProvider = Ioc.Default.GetRequiredService<Services.SizeProvider.ISizeProvider>();
-			var updateTask = Task.Run(() => sizeProvider.UpdateAsync(item.ItemPath!, default));
-
-			try
-			{
-				if (await Task.WhenAny(updateTask, Task.Delay(300)) != updateTask)
-					item.ShowCalculatingText = true;
-				await updateTask;
-			}
-			finally
-			{
-				item.ShowCalculatingText = false;
-				item.IsCalculatingSize = false;
-			}
+			if (ParentShellPageInstance?.ShellViewModel is { } viewModel)
+				await viewModel.CalculateFolderSizeAsync(item);
 		}
 
 		private void FileList_LosingFocus(UIElement sender, LosingFocusEventArgs args)

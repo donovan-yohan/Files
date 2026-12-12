@@ -249,6 +249,11 @@ namespace Files.App
 			}
 
 			_isWindowClosing = true;
+
+			// Outgoing COM calls fail while a close sent from another thread is being dispatched
+			if (PInvoke.InSendMessage())
+				await Task.Yield();
+
 			AppModel.IsMainWindowClosed = true;
 			// A browsing trim may already have finished without evicting the active working set.
 			AppMemoryHelper.RequestTrim();
