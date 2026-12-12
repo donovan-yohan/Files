@@ -90,7 +90,11 @@ namespace Files.App.Services
 		/// <inheritdoc/>
 		public void SetAppThemeSidebarBackgroundColor(Color appThemeSidebarBackgroundColor)
 		{
-			SetSurfaceColor("App.Theme.Sidebar.BackgroundBrush", appThemeSidebarBackgroundColor);
+			const string key = "App.Theme.Sidebar.BackgroundBrush";
+			var overrides = GetSurfaceOverrides();
+			overrides.Dark[key] = new SolidColorBrush(appThemeSidebarBackgroundColor);
+			if (!CaelestiaStyle.IsConfigured)
+				overrides.Light[key] = new SolidColorBrush(appThemeSidebarBackgroundColor);
 		}
 
 		/// <inheritdoc/>
