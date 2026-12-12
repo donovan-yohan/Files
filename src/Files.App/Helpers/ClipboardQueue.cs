@@ -7,6 +7,7 @@ namespace Files.App.Helpers
 	internal sealed class ClipboardQueue(Func<uint> readSequence)
 	{
 		private Intent? current;
+		private uint unconfirmed;
 		private Task<Commit> active = Task.FromResult(default(Commit));
 		private readonly record struct Commit(uint Before, uint After);
 		internal bool IsClosing { get; private set; }
@@ -73,6 +74,13 @@ namespace Files.App.Helpers
 					committed = await write(expected);
 					return committed != 0;
 				}
+				catch
+				{
+					// A cut may have committed before the writer lost its receipt. Never mistake
+					// that sequence for a peer's copy, even after a queued successor fails.
+					queue.MarkUnconfirmed();
+					throw;
+				}
 				finally
 				{
 					completion.SetResult(new(expected, committed));
@@ -81,10 +89,12 @@ namespace Files.App.Helpers
 			}
 		}
 
+		private void MarkUnconfirmed() => unconfirmed = readSequence();
+
 		private bool SequenceChanged(uint expected)
 		{
 			var now = readSequence();
-			return now != 0 && now != expected;
+			return now != 0 && now != expected && now != unconfirmed;
 		}
 	}
 }

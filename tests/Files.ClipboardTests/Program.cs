@@ -35,6 +35,25 @@ foreach (var external in new[] { false, true })
 	Check(await queue.CanPasteAsync(), "A fresh paste cannot read the latest clipboard");
 }
 
+// The old writer can replace the clipboard, exit zero and provide no receipt.
+uint observed = 104;
+var uncertain = new ClipboardQueue(() => observed);
+var receipt = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+var move = uncertain.Begin().PublishAsync(_ => receipt.Task);
+var successor = uncertain.Begin().PublishAsync(expected => Task.FromResult(observed == expected ? ++observed : 0u));
+var waiting = uncertain.CanPasteAsync();
+observed = 108;
+receipt.SetException(new EndOfStreamException());
+try
+{
+	await move;
+	throw new InvalidOperationException("Missing receipt was accepted");
+}
+catch (EndOfStreamException) { }
+Check(!await successor && !await waiting && !await uncertain.CanPasteAsync(), "Unconfirmed cut became pasteable");
+observed++;
+Check(await uncertain.CanPasteAsync(), "New copy after lost receipt was blocked");
+
 var value = 26u;
 var lifecycle = new ClipboardQueue(() => value);
 var failure = lifecycle.Begin();

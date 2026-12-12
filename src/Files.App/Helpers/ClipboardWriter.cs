@@ -81,12 +81,20 @@ namespace Files.App.Helpers
 				writer.Write((ushort)0);
 			}
 
-			if (!process.WaitForExit(5000) || process.ExitCode != 0)
+			if (!process.WaitForExit(5000))
+				throw new TimeoutException();
+			if (process.ExitCode is 2 or 3 or 4) // Invalid, superseded or busy: no write attempted.
 				return 0;
+			if (process.ExitCode != 0)
+				throw new IOException($"Clipboard writer exited with code {process.ExitCode}.");
 
 			// Legacy launchers can exit successfully without recognizing the switch.
 			using var reader = new BinaryReader(process.StandardOutput.BaseStream);
-			return reader.ReadUInt32() == 0x31424346u ? reader.ReadUInt32() : 0;
+			var magic = reader.ReadUInt32();
+			var committed = reader.ReadUInt32();
+			if (magic != 0x31424346u || committed == 0 || committed == sequence)
+				throw new InvalidDataException("Invalid clipboard receipt.");
+			return committed;
 		}
 	}
 }
