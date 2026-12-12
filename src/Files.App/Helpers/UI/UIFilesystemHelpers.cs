@@ -17,6 +17,9 @@ namespace Files.App.Helpers
 	{
 		public static async Task PasteItemAsync(string destinationPath, IShellPage associatedInstance)
 		{
+			if (!await FileClipboard.CanPasteAsync())
+				return;
+
 			FilesystemResult<DataPackageView> packageView = await FilesystemTasks.Wrap(() => Task.FromResult(Clipboard.GetContent()));
 			if (packageView && packageView.Result is { } content)
 			{
@@ -28,6 +31,9 @@ namespace Files.App.Helpers
 
 		public static async Task PasteItemAsShortcutAsync(string destinationPath, IShellPage associatedInstance)
 		{
+			if (!await FileClipboard.CanPasteAsync())
+				return;
+
 			FilesystemResult<DataPackageView> packageView = await FilesystemTasks.Wrap(() => Task.FromResult(Clipboard.GetContent()));
 			var content = packageView.Result
 				?? throw new InvalidOperationException("The clipboard content is not available.");

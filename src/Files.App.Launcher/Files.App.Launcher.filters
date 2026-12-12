@@ -20,6 +20,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ClCompile Include="ClipboardWriter.cpp">
+      <Filter>Sources</Filter>
+    </ClCompile>
     <ClCompile Include="FilesLauncher.cpp">
       <Filter>Sources</Filter>
     </ClCompile>

@@ -12,14 +12,25 @@ namespace Files.App.Data.Models
 {
 	public sealed partial class AppModel : ObservableObject
 	{
-		public AppModel()
+		private bool watchingClipboard;
+
+		internal void StartWatchingClipboard()
 		{
+			watchingClipboard = true;
 			Clipboard.ContentChanged += Clipboard_ContentChanged;
 		}
 
-		// TODO: Refactor this method
-		public void Clipboard_ContentChanged(object? sender, object e)
+		internal void StopWatchingClipboard()
 		{
+			watchingClipboard = false;
+			SafetyExtensions.IgnoreExceptions(() => Clipboard.ContentChanged -= Clipboard_ContentChanged, App.Logger);
+		}
+
+		private void Clipboard_ContentChanged(object? sender, object e)
+		{
+			if (!watchingClipboard || FileClipboard.IsClosing)
+				return;
+
 			try
 			{
 				DataPackageView packageView = Clipboard.GetContent();

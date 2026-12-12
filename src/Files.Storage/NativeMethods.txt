@@ -432,9 +432,8 @@ COPYENGINE_S_PENDING_DELETE
 CMINVOKECOMMANDINFOEX
 GCS_VERBW
 OleGetClipboard
-OleSetClipboard
-OleFlushClipboard
-GlobalAlloc
+GetClipboardOwner
+GetClipboardSequenceNumber
 GlobalSize
 OpenFileById
 FILE_ID_DESCRIPTOR

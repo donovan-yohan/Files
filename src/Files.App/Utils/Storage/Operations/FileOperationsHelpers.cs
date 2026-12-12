@@ -6,7 +6,6 @@ using Files.Shared.Helpers;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.IO;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Win32;
 using Windows.Win32.UI.WindowsAndMessaging;
 using FILEOPERATION_FLAGS = Windows.Win32.UI.Shell.FILEOPERATION_FLAGS;
@@ -23,17 +22,6 @@ namespace Files.App.Utils.Storage
 		private const uint PS_CLOUDFILE_PLACEHOLDER = 8;
 
 		private static ProgressHandler? progressHandler; // Warning: must be initialized from a MTA thread
-
-		public static Task SetClipboard(string[] filesToCopy, DataPackageOperation operation)
-		{
-			return STATask.Run(() =>
-			{
-				uint preferredDropEffect = (uint)(operation == DataPackageOperation.Copy
-					? DataPackageOperation.Copy | DataPackageOperation.Link
-					: DataPackageOperation.Move);
-				ShellDataObject.SetClipboard(filesToCopy, preferredDropEffect);
-			}, App.Logger);
-		}
 
 		public static Task<(bool, ShellOperationResult)> CreateItemAsync(string filePath, string fileOp, long ownerHwnd, bool asAdmin, string? template = null, byte[]? dataBytes = null)
 		{
