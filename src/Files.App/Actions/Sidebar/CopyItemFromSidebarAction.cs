@@ -1,10 +1,6 @@
 ﻿// Copyright (c) Files Community
 // SPDX-License-Identifier: MPL-2.0
 
-using Microsoft.Extensions.Logging;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-
 namespace Files.App.Actions
 {
 	[GeneratedRichCommand]
@@ -39,51 +35,11 @@ namespace Files.App.Actions
 
 		public async Task ExecuteAsync(object? parameter = null)
 		{
-			if (SidebarContext.RightClickedItem is null)
+			if (SidebarContext.RightClickedItem is not { } item || item.MenuOptions?.IsLocationItem != true || IsNonCopyableLocation(item))
 				return;
 
-			var item = SidebarContext.RightClickedItem;
-			var itemPath = item.Path;
-
-			if (string.IsNullOrEmpty(itemPath))
-				return;
-
-			try
-			{
-				var dataPackage = new DataPackage() { RequestedOperation = DataPackageOperation.Copy };
-				IStorageItem? storageItem = null;
-
-				var folderResult = await context.ShellPage?.ShellViewModel?.GetFolderFromPathAsync(itemPath)!;
-				if (folderResult)
-					storageItem = folderResult.Result;
-
-				if (storageItem is null)
-				{
-					await CopyPathFallback(itemPath);
-					return;
-				}
-
-				if (storageItem is SystemStorageFolder or SystemStorageFile)
-				{
-					var standardItems = await new[] { storageItem }.ToStandardStorageItemsAsync();
-					if (standardItems.Any())
-						storageItem = standardItems.First();
-				}
-
-				dataPackage.Properties.PackageFamilyName = Windows.ApplicationModel.Package.Current.Id.FamilyName;
-				dataPackage.SetStorageItems(new[] { storageItem }, false);
-
-				Clipboard.SetContent(dataPackage);
-			}
-			catch (Exception ex)
-			{
-				if ((FileSystemStatusCode)ex.HResult is FileSystemStatusCode.Unauthorized)
-				{
-					await CopyPathFallback(itemPath);
-					return;
-				}
-
-			}
+			var request = FileClipboard.Begin();
+			await TransferHelpers.CopyLocationAsync(request, context.ShellPage?.ShellViewModel, item.Path!);
 		}
 
 		private bool GetIsExecutable()
@@ -94,18 +50,6 @@ namespace Files.App.Actions
 				&& item is not null
 				&& item.MenuOptions!.IsLocationItem
 				&& !IsNonCopyableLocation(item);
-		}
-
-		private async Task CopyPathFallback(string path)
-		{
-			try
-			{
-				await FileOperationsHelpers.SetClipboard(new[] { path }, DataPackageOperation.Copy);
-			}
-			catch (Exception ex)
-			{
-				App.Logger.LogWarning(ex, "Failed to copy path to clipboard.");
-			}
 		}
 
 		private bool IsNonCopyableLocation(INavigationControlItem item)

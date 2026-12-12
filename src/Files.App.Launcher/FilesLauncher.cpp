@@ -3,6 +3,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <cstring>
 #include <dwmapi.h>
 #include <exdisp.h>
 #include <iostream>
@@ -27,6 +28,7 @@
 constexpr auto ID_TIMEREXPIRED = 101;
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+int RunClipboardWriter();
 bool OpenInExistingShellWindow(const TCHAR* folderPath);
 bool IsLaunchedByExplorer();
 void WaitForProtocolActivation(HANDLE hProcess);
@@ -38,6 +40,9 @@ std::wstring str2wstr(const std::string& str);
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int cmdShow)
 {
+	if (std::strcmp(lpCmdLine, "--files-clipboard-v1") == 0)
+		return RunClipboardWriter();
+
 	auto oleCleanup = wil::OleInitialize_failfast();
 
 	FILE* _debugStream = NULL;

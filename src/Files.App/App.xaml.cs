@@ -9,8 +9,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.Windows.AppLifecycle;
-using Windows.ApplicationModel;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Win32;
 using WinRT;
@@ -73,7 +71,6 @@ namespace Files.App
 			UiDispatcher = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 			_ = ServerSession;
 
-			// Constructed on the UI thread: the ctor subscribes the UI-thread-only Clipboard.ContentChanged
 			AppModel = new AppModel();
 
 			_ = SafetyExtensions.WrapAsync(ActivateAsync, (_, ex) =>
@@ -154,6 +151,7 @@ namespace Files.App
 				FileTagsManager = Ioc.Default.GetRequiredService<FileTagsManager>();
 				LibraryManager = Ioc.Default.GetRequiredService<LibraryManager>();
 				AppModel = Ioc.Default.GetRequiredService<AppModel>();
+				AppModel.StartWatchingClipboard();
 
 				MainWindow.Instance.Closed += Window_Closed;
 				MainWindow.Instance.Activated += Window_Activated;
@@ -249,11 +247,13 @@ namespace Files.App
 			}
 
 			_isWindowClosing = true;
+			var publication = FileClipboard.StopAcceptingRequests();
 
 			// Outgoing COM calls fail while a close sent from another thread is being dispatched
 			if (PInvoke.InSendMessage())
 				await Task.Yield();
 
+			AppModel.StopWatchingClipboard();
 			AppModel.IsMainWindowClosed = true;
 			// A browsing trim may already have finished without evicting the active working set.
 			AppMemoryHelper.RequestTrim();
@@ -297,12 +297,8 @@ namespace Files.App
 					});
 				}
 
-				SafetyExtensions.IgnoreExceptions(() =>
-				{
-					var dataPackage = Clipboard.GetContent();
-					if (dataPackage.Properties.PackageFamilyName == Package.Current.Id.FamilyName && dataPackage.Contains(StandardDataFormats.StorageItems))
-						Clipboard.Flush();
-				}, Logger);
+				await publication;
+				SafetyExtensions.IgnoreExceptions(FileClipboard.PersistPendingItems, Logger);
 
 				await Task.Run(FileOperationsHelpers.WaitForCompletion);
 			}

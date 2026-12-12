@@ -3861,6 +3861,12 @@
     <value>Copied {0, plural, one {# item} other {# items}} from "{1}" to "{2}"</value>
     <comment>Shown in a StatusCenter card.</comment>
   </data>
+  <data name="ClipboardWriteFailedTitle" xml:space="preserve">
+    <value>Couldn't update the clipboard</value>
+  </data>
+  <data name="ClipboardWriteFailedMessage" xml:space="preserve">
+    <value>Copy or cut the items again before pasting.</value>
+  </data>
   <data name="StatusCenter_CopyFailed_Header" xml:space="preserve">
     <value>Error copying {0, plural, one {# item} other {# items}} to "{1}"</value>
     <comment>Shown in a StatusCenter card.</comment>
