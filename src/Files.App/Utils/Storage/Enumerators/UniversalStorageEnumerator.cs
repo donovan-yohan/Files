@@ -35,6 +35,7 @@ namespace Files.App.Utils.Storage
 
 			while (true)
 			{
+				cancellationToken.ThrowIfCancellationRequested();
 				IReadOnlyList<IStorageItem> items;
 
 				uint maxItemsToRetrieve = 300;
@@ -73,7 +74,7 @@ namespace Files.App.Utils.Storage
 					(uint)ex.HResult == 0x80070490) // ERROR_NOT_FOUND
 				{
 					// If some unexpected exception is thrown - enumerate this folder file by file - just to be sure
-					items = await EnumerateFileByFile(rootFolder, count, maxItemsToRetrieve);
+					items = await EnumerateFileByFile(rootFolder, count, maxItemsToRetrieve, cancellationToken);
 				}
 				catch (Exception ex)
 				{
@@ -84,6 +85,7 @@ namespace Files.App.Utils.Storage
 
 				foreach (var item in items)
 				{
+					cancellationToken.ThrowIfCancellationRequested();
 					var startWithDot = item.Name.StartsWith('.');
 					if (!startWithDot || userSettingsService.FoldersSettingsService.ShowDotFiles)
 					{
@@ -136,11 +138,9 @@ namespace Files.App.Utils.Storage
 							}
 						}
 					}
-
-					if (cancellationToken.IsCancellationRequested)
-						break;
 				}
 
+				cancellationToken.ThrowIfCancellationRequested();
 				count += maxItemsToRetrieve;
 
 				if (countLimit > -1 && count >= countLimit)
@@ -158,12 +158,13 @@ namespace Files.App.Utils.Storage
 			return tempList;
 		}
 
-		private static async Task<IReadOnlyList<IStorageItem>> EnumerateFileByFile(BaseStorageFolder rootFolder, uint startFrom, uint itemsToIterate)
+		private static async Task<IReadOnlyList<IStorageItem>> EnumerateFileByFile(BaseStorageFolder rootFolder, uint startFrom, uint itemsToIterate, CancellationToken cancellationToken)
 		{
 			var tempList = new List<IStorageItem>();
 
 			for (var i = startFrom; i < startFrom + itemsToIterate; i++)
 			{
+				cancellationToken.ThrowIfCancellationRequested();
 				IStorageItem? item;
 				try
 				{

@@ -1,0 +1,8 @@
+# Tag search suggestions (manual Windows regression)
+
+Use a disposable Files test profile and a test library with three non-overlapping folders. Observe `FolderSearch` in a debugger. Count accepted paths in `results` before the toolbar merges suggestions, not the query row or the order of the sorted search page.
+
+1. Give four visible files in the first folder and twelve in the second the same tag. Include another match in the third folder. Add hidden and dot-prefixed matches with both display options off and a missing tagged path before the tenth visible match. Record provider order. Confirm the missing path reaches the fallback and logs a warning if neither file nor folder opens.
+2. From the library, type the tag query. Expect the first ten eligible paths in provider order, no probe of the next match or third folder, and at most ten icon calls. Repeat from Home with a tag match in the recycle bin. The recycled item must not consume a slot. A nonexistent tag gives only the query row and no icon calls.
+3. Submit the library query. Expect all seventeen visible matches, including the third folder. No suggestion icon batch runs for this full search.
+4. Pause an old request at the database await, fallback file lookup, icon return and bitmap conversion in separate runs. Cancel before resuming the continuation. Check that it starts no subsequent lookup, conversion or bitmap assignment and does not merge its results. Repeat with rapid A → B → A edits, switching to Settings, changing folders, losing focus and closing the tab. Verify the newest request still completes. Already issued provider calls may finish.

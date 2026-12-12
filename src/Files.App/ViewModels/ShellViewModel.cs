@@ -914,20 +914,18 @@ namespace Files.App.ViewModels
 			}
 		}
 
-		private bool IsLoadingCancelled { get; set; }
-
-		public void CancelLoadAndClearFiles()
+		public void CancelLoadAndClearFiles(bool navigatingAway = false)
 		{
 			Debug.WriteLine("CancelLoadAndClearFiles");
 			CloseWatcher();
 			CancelNetworkAvailabilityUpdate();
 			IsNetworkDiscoveryInfoBarOpen = false;
-			if (IsLoadingItems)
-			{
-				IsLoadingCancelled = true;
-				addFilesCTS.Cancel();
-				addFilesCTS = new CancellationTokenSource();
-			}
+			// A load can be queued or finishing watcher setup with the progress bar already hidden.
+			addFilesCTS.Cancel();
+			addFilesCTS = new CancellationTokenSource();
+			IsLoadingItems = false;
+			if (navigatingAway)
+				ItemLoadStatusChanged?.Invoke(this, new ItemLoadStatusChangedEventArgs { Status = ItemLoadStatusChangedEventArgs.ItemLoadStatus.Canceled });
 			CancelExtendedPropertiesLoading();
 			foreach (var key in thumbnailRetryDebounce.Keys)
 			{
@@ -980,6 +978,15 @@ namespace Files.App.ViewModels
 
 		public void CancelExtendedPropertiesLoadingForItem(ListedItem item)
 		{
+			var pending = item.DelayedThumbnail;
+			item.InvalidateImageRequests();
+			if (pending is { Path: { } path, RetryTimer: { } timer } &&
+				thumbnailRetryDebounce.TryRemove(new KeyValuePair<string, CancellationTokenSource>(path, timer)))
+			{
+				timer.Cancel();
+				timer.Dispose();
+			}
+
 			itemLoadQueue.TryUpdate(item.GetRequiredPath(), true, false);
 		}
 
@@ -988,7 +995,7 @@ namespace Files.App.ViewModels
 		/// </summary>
 		public void ReleaseExtendedProperties(ListedItem item)
 		{
-			item.ItemPropertiesInitialized = false;
+			CancelExtendedPropertiesLoadingForItem(item);
 			item.FileImage = null;
 			item.IconOverlay = null;
 			item.ShieldIcon = null;
@@ -1119,7 +1126,9 @@ namespace Files.App.ViewModels
 			=> string.IsNullOrEmpty(filter) || item.Name?.Contains(filter, StringComparison.OrdinalIgnoreCase) == true;
 
 		// Apply changes immediately after manipulating on filesAndFolders completed
-		public async Task ApplyFilesAndFoldersChangesAsync()
+		public Task ApplyFilesAndFoldersChangesAsync() => ApplyFilesAndFoldersChangesAsync(null);
+
+		private async Task ApplyFilesAndFoldersChangesAsync(CancellationToken? loadToken)
 		{
 			try
 			{
@@ -1129,7 +1138,8 @@ namespace Files.App.ViewModels
 				// Note that both DataGrid and GridView don't support multi-items changes notification, so here
 				// we have to call BeginBulkOperation to suppress CollectionChanged and call EndBulkOperation
 				// in the end to fire a CollectionChanged event with NotifyCollectionChangedAction.Reset
-				await bulkOperationSemaphore.WaitAsync(addFilesCTS.Token);
+				var cancellationToken = loadToken ?? addFilesCTS.Token;
+				await bulkOperationSemaphore.WaitAsync(cancellationToken);
 
 				var filter = FilesAndFoldersFilter;
 				var isSemaphoreReleased = false;
@@ -1141,7 +1151,7 @@ namespace Files.App.ViewModels
 
 					var displayedFilesAndFolders = string.IsNullOrEmpty(filter)
 						? filesAndFoldersLocal
-						: await Task.Run(() => filesAndFoldersLocal.Where(x => MatchesFilter(x, filter)).ToList(), addFilesCTS.Token);
+						: await Task.Run(() => filesAndFoldersLocal.Where(x => MatchesFilter(x, filter)).ToList(), cancellationToken);
 
 					var displayedFoldersCount = displayedFilesAndFolders.Count(x => x.PrimaryItemAttribute == StorageItemTypes.Folder && !x.IsArchive);
 
@@ -1149,7 +1159,7 @@ namespace Files.App.ViewModels
 					{
 						try
 						{
-							if (addFilesCTS.IsCancellationRequested || FilesAndFoldersFilter != filter)
+							if (cancellationToken.IsCancellationRequested || FilesAndFoldersFilter != filter)
 								return;
 
 							pendingSearchResults.Clear();
@@ -1218,15 +1228,18 @@ namespace Files.App.ViewModels
 			});
 		}
 
-		private async Task OrderFilesAndFoldersAsync()
+		private async Task OrderFilesAndFoldersAsync(CancellationToken cancellationToken = default)
 		{
 			void OrderEntries()
 			{
+				cancellationToken.ThrowIfCancellationRequested();
 				if (filesAndFolders.Count == 0)
 					return;
 
-				filesAndFolders = new ConcurrentCollection<ListedItem>(SortingHelper.OrderFileList(filesAndFolders.ToList(), folderSettings.DirectorySortOption, folderSettings.DirectorySortDirection,
+				var ordered = new ConcurrentCollection<ListedItem>(SortingHelper.OrderFileList(filesAndFolders.ToList(), folderSettings.DirectorySortOption, folderSettings.DirectorySortDirection,
 					folderSettings.SortDirectoriesAlongsideFiles, folderSettings.SortFilesFirst, folderSettings.DirectorySortPropertyId));
+				cancellationToken.ThrowIfCancellationRequested();
+				filesAndFolders = ordered;
 			}
 
 			await LoadColumnValuesAsync(
@@ -1423,19 +1436,32 @@ namespace Files.App.ViewModels
 			return shieldIcon;
 		}
 
+		private ListedItem.ImageRequest CaptureImageRequest(ListedItem item, int generation, CancellationToken token)
+			=> new(item, generation, item.ItemPath, GetPreloadIconSize(), App.AppModel.AppWindowDPI, token);
+
+		private bool IsCurrentPropertyRequest(ListedItem item, ListedItem.ImageRequest request)
+			=> !isDisposed && !request.LoadToken.IsCancellationRequested && ReferenceEquals(request.Owner, item) &&
+				item.ImageGeneration == request.Generation && item.ItemPath == request.Path;
+
+		private bool IsCurrentImageRequest(ListedItem item, ListedItem.ImageRequest request)
+			=> IsCurrentPropertyRequest(item, request) &&
+				GetPreloadIconSize() == request.Size && App.AppModel.AppWindowDPI == request.Dpi;
+
 		/// <summary>
 		/// Paints an item's first image at realization: the system-cached thumbnail when one exists, otherwise the preloaded icon.
 		/// </summary>
 		public async Task ApplyCachedThumbnailOrPreloadedIconAsync(ListedItem item)
 		{
-			if (item.FileImage is not null)
+			if (isDisposed || item.FileImage is not null)
 				return;
+
+			var request = CaptureImageRequest(item, item.ImageGeneration, loadPropsCTS.Token);
 
 			if (!item.IsFolder
 				&& FileExtensionHelpers.IsImageFile(item.FileExtension)
 				&& UserSettingsService.FoldersSettingsService.ShowThumbnails)
 			{
-				var thumbnailSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
+				var thumbnailSize = request.Size;
 				if (thumbnailSize >= 48)
 				{
 					var cached = await FileThumbnailHelper.GetIconAsync(
@@ -1444,12 +1470,12 @@ namespace Files.App.ViewModels
 						false,
 						IconOptions.ReturnThumbnailOnly | IconOptions.ReturnOnlyIfCached);
 
-					if (cached is not null && item.FileImage is null)
+					if (cached is not null && item.FileImage is null && IsCurrentImageRequest(item, request))
 					{
 						await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 						{
 							var image = await cached.ToBitmapAsync();
-							if (image is not null && item.FileImage is null)
+							if (image is not null && item.FileImage is null && IsCurrentImageRequest(item, request))
 								item.FileImage = image;
 						});
 
@@ -1458,17 +1484,17 @@ namespace Files.App.ViewModels
 				}
 			}
 
-			if (item.PreloadedIconData is not null && item.FileImage is null)
+			if (item.PreloadedIconData is not null && item.FileImage is null && IsCurrentImageRequest(item, request))
 			{
 				// Fetched at the current layout's size and scale so the placeholder is pixel-identical to the final icon
-				var iconSize = GetPreloadIconSize();
+				var iconSize = request.Size;
 				await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 				{
-					if (item.FileImage is not null)
+					if (item.FileImage is not null || !IsCurrentImageRequest(item, request))
 						return;
 
 					var image = await iconCacheService.GetIconImageAsync(item.ItemPath, item.FileExtension, item.IsFolder, iconSize);
-					if (image is not null && item.FileImage is null)
+					if (image is not null && item.FileImage is null && IsCurrentImageRequest(item, request))
 						item.FileImage = image;
 				});
 			}
@@ -1477,11 +1503,16 @@ namespace Files.App.ViewModels
 		private uint GetPreloadIconSize()
 			=> LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
 
-		private async Task LoadThumbnailAsync(ListedItem item, CancellationToken cancellationToken, bool scheduleTimerRetry = true, bool reuseCachedThumbnail = false)
+		private async Task LoadThumbnailAsync(ListedItem item, ListedItem.ImageRequest request, CancellationToken cancellationToken, bool scheduleTimerRetry = true, bool reuseCachedThumbnail = false)
 		{
+			bool IsCurrent() => !cancellationToken.IsCancellationRequested && IsCurrentImageRequest(item, request);
+
+			if (!IsCurrent())
+				return;
+
 			var loadNonCachedThumbnail = false;
 			var foundCachedThumbnail = false;
-			var thumbnailSize = LayoutSizeKindHelper.GetIconSize(folderSettings.LayoutMode);
+			var thumbnailSize = request.Size;
 			var returnIconOnly = UserSettingsService.FoldersSettingsService.ShowThumbnails == false || thumbnailSize < 48;
 
 			byte[]? result = null;
@@ -1527,7 +1558,7 @@ namespace Files.App.ViewModels
 					await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 					{
 						var image = await iconCacheService.GetIconImageAsync(item.ItemPath, item.FileExtension, item.IsFolder, thumbnailSize);
-						if (image is not null)
+						if (image is not null && IsCurrent())
 							item.FileImage = image;
 					}, Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
@@ -1558,7 +1589,7 @@ namespace Files.App.ViewModels
 					if (result is not null)
 					{
 						var image = await result.ToBitmapAsync();
-						if (image is not null)
+						if (image is not null && IsCurrent())
 							item.FileImage = image;
 						else if (foundCachedThumbnail)
 							loadNonCachedThumbnail = true;
@@ -1566,15 +1597,21 @@ namespace Files.App.ViewModels
 
 					if (iconOverlay is not null)
 					{
-						item.IconOverlay = await iconOverlay.ToBitmapAsync();
-						item.ShieldIcon = await GetShieldIcon();
+						var overlay = await iconOverlay.ToBitmapAsync();
+						if (!IsCurrent())
+							return;
+
+						item.IconOverlay = overlay;
+						var shield = await GetShieldIcon();
+						if (IsCurrent())
+							item.ShieldIcon = shield;
 					}
 				}, Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
 				cancellationToken.ThrowIfCancellationRequested();
 			}
 
-			if (loadNonCachedThumbnail)
+			if (loadNonCachedThumbnail && IsCurrent())
 			{
 				// Get non-cached thumbnail asynchronously
 				_ = Task.Run(async () =>
@@ -1582,6 +1619,9 @@ namespace Files.App.ViewModels
 					await loadThumbnailSemaphore.WaitAsync(cancellationToken);
 					try
 					{
+						if (!IsCurrent())
+							return;
+
 						result = await FileThumbnailHelper.GetIconAsync(
 								item.ItemPath,
 								thumbnailSize,
@@ -1597,58 +1637,72 @@ namespace Files.App.ViewModels
 
 					if (result is null)
 					{
-						item.NeedsDelayedThumbnailLoad = true;
-
-						// Some writers never emit a FILE_ACTION_MODIFIED event after finalizing the file, so the normal event-driven retry never fires.
-						// Schedule a 2s timer as a fallback; the FILE_ACTION_MODIFIED handler cancels it if the event arrives first.
-						if (scheduleTimerRetry)
-						{
-							var retryCts = new CancellationTokenSource();
-							// Capture the token before publishing the source to the debounce map,
-							// as another thread may remove and dispose it at any point afterwards
-							var retryToken = retryCts.Token;
-							if (thumbnailRetryDebounce.TryAdd(item.GetRequiredPath(), retryCts))
-							{
-								App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}'; scheduling 2s timer retry.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
-
-								_ = Task.Delay(2000, retryToken)
-									.ContinueWith(_ =>
-									{
-										// Skip if another thread already took ownership of the entry
-										if (!thumbnailRetryDebounce.TryRemove(new KeyValuePair<string, CancellationTokenSource>(item.GetRequiredPath(), retryCts)))
-											return Task.CompletedTask;
-
-										retryCts.Dispose();
-
-										App.Logger.LogInformation("Timer-based thumbnail retry firing [{Id}] '{Extension}'.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
-
-										item.NeedsDelayedThumbnailLoad = false;
-										return LoadThumbnailAsync(item, retryToken, scheduleTimerRetry: false);
-									}, retryToken, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)
-									.Unwrap();
-							}
-							else
-							{
-								App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}'; mod-retry already pending, skipping timer.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
-								retryCts.Dispose();
-							}
-						}
-						else
-						{
-							App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}' on timer retry; awaiting next FILE_ACTION_MODIFIED.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
-						}
+						await dispatcherQueue.EnqueueOrInvokeAsync(ScheduleRetry);
 					}
 					else
 					{
 						await dispatcherQueue.EnqueueOrInvokeAsync(async () =>
 						{
-							// Assign FileImage property
+							if (!IsCurrent())
+								return;
 							var image = await result.ToBitmapAsync();
-							if (image is not null)
+							if (image is not null && IsCurrent())
 								item.FileImage = image;
 						}, Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal);
 					}
 				}, cancellationToken);
+			}
+
+			void ScheduleRetry()
+			{
+				if (!IsCurrent())
+					return;
+
+				item.DelayedThumbnail = request;
+				item.NeedsDelayedThumbnailLoad = true;
+
+				// Some writers never emit a FILE_ACTION_MODIFIED event after finalizing the file, so the normal event-driven retry never fires.
+				// Schedule a 2s timer as a fallback; the FILE_ACTION_MODIFIED handler cancels it if the event arrives first.
+				if (scheduleTimerRetry)
+				{
+					var retryPath = item.GetRequiredPath();
+					var retryCts = new CancellationTokenSource();
+					// Capture the token before publishing the source to the debounce map,
+					// as another thread may remove and dispose it at any point afterwards
+					var retryToken = retryCts.Token;
+					if (thumbnailRetryDebounce.TryAdd(retryPath, retryCts))
+					{
+						request.RetryTimer = retryCts;
+						App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}'; scheduling 2s timer retry.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
+
+						_ = Task.Delay(2000, retryToken)
+							.ContinueWith(_ =>
+							{
+								// Skip if another thread already took ownership of the entry
+								if (!thumbnailRetryDebounce.TryRemove(new KeyValuePair<string, CancellationTokenSource>(retryPath, retryCts)))
+									return Task.CompletedTask;
+
+								retryCts.Dispose();
+								if (!IsCurrent() || !ReferenceEquals(item.DelayedThumbnail, request))
+									return Task.CompletedTask;
+
+								App.Logger.LogInformation("Timer-based thumbnail retry firing [{Id}] '{Extension}'.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
+
+								item.NeedsDelayedThumbnailLoad = false;
+								return LoadThumbnailAsync(item, request, retryToken, scheduleTimerRetry: false);
+							}, retryToken, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)
+							.Unwrap();
+					}
+					else
+					{
+						App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}'; mod-retry already pending, skipping timer.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
+						retryCts.Dispose();
+					}
+				}
+				else
+				{
+					App.Logger.LogWarning("Thumbnail load failed [{Id}] '{Extension}' on timer retry; awaiting next FILE_ACTION_MODIFIED.", item.GetRequiredPath().GetHashCode(), Path.GetExtension(item.ItemPath));
+				}
 			}
 		}
 
@@ -1658,20 +1712,23 @@ namespace Files.App.ViewModels
 		// Types whose icon is embedded in the file itself rather than shared by the extension
 		private static readonly string[] _perFileIconExtensions = [".ico", ".cur", ".ani", ".scr", ".msc", ".appref-ms", ".lnk", ".url"];
 
-		private static void SetFileTag(ListedItem item)
+		private void SetFileTag(ListedItem item, ListedItem.ImageRequest request)
 		{
+			if (!IsCurrentPropertyRequest(item, request))
+				return;
+
 			var dbInstance = FileTagsHelper.GetDbInstance();
 			dbInstance.SetTags(item.GetRequiredPath(), item.FileFRN, item.FileTags ?? []);
 		}
 
 		// Loads extended file properties off the critical path so a slow per-file read never blocks the row's essentials.
-		private async Task LoadExtendedFilePropertiesInBackgroundAsync(ListedItem item, BaseStorageFile file, CancellationToken token)
+		private async Task LoadExtendedFilePropertiesInBackgroundAsync(ListedItem item, BaseStorageFile file, ListedItem.ImageRequest request)
 		{
 			try
 			{
 				var extraProperties = await GetExtraProperties(file);
 
-				if (token.IsCancellationRequested)
+				if (!IsCurrentPropertyRequest(item, request))
 					return;
 
 				var properties = extraProperties?.Result;
@@ -1680,6 +1737,9 @@ namespace Files.App.ViewModels
 
 				await dispatcherQueue.EnqueueOrInvokeAsync(() =>
 				{
+					if (!IsCurrentPropertyRequest(item, request))
+						return;
+
 					item.ImageDimensions = properties["System.Image.Dimensions"]?.ToString() ?? string.Empty;
 					item.FileVersion = properties["System.FileVersion"]?.ToString() ?? string.Empty;
 					item.MediaDuration = ulong.TryParse(properties["System.Media.Duration"]?.ToString(), out ulong duration)
@@ -1713,7 +1773,7 @@ namespace Files.App.ViewModels
 
 		// This works for recycle bin as well as GetFileFromPathAsync/GetFolderFromPathAsync work
 		// for file inside the recycle bin (but not on the recycle bin folder itself)
-		public async Task LoadExtendedItemPropertiesAsync(ListedItem item, bool refreshThumbnail = false)
+		public async Task LoadExtendedItemPropertiesAsync(ListedItem item, bool refreshThumbnail = false, int? imageGeneration = null)
 		{
 			if (item is null)
 				return;
@@ -1721,9 +1781,12 @@ namespace Files.App.ViewModels
 			if (isDisposed)
 				return;
 
-			itemLoadQueue[item.GetRequiredPath()] = false;
-
 			var token = loadPropsCTS.Token;
+			var request = CaptureImageRequest(item, imageGeneration ?? item.ImageGeneration, token);
+			if (!IsCurrentImageRequest(item, request))
+				return;
+
+			itemLoadQueue[item.GetRequiredPath()] = false;
 
 			try
 			{
@@ -1737,10 +1800,11 @@ namespace Files.App.ViewModels
 					token.ThrowIfCancellationRequested();
 				}
 
-				if (itemLoadQueue.TryGetValue(item.GetRequiredPath(), out var canceled) && canceled)
+				if (!IsCurrentImageRequest(item, request) || (itemLoadQueue.TryGetValue(item.GetRequiredPath(), out var canceled) && canceled))
 					return;
 
-				item.ItemPropertiesInitialized = true;
+				if (!item.TryInitializeProperties(request.Generation))
+					return;
 				var wasSyncStatusLoaded = false;
 				var loadGroupHeaderInfo = false;
 				ImageSource? groupImage = null;
@@ -1757,7 +1821,7 @@ namespace Files.App.ViewModels
 					}
 
 					token.ThrowIfCancellationRequested();
-					await LoadThumbnailAsync(item, token, reuseCachedThumbnail: !refreshThumbnail);
+					await LoadThumbnailAsync(item, request, token, reuseCachedThumbnail: !refreshThumbnail);
 
 					var isItemNetwork = await DriveHelpers.IsNetworkStorageItemAsync(item.GetRequiredPath());
 
@@ -1786,6 +1850,9 @@ namespace Files.App.ViewModels
 
 								await dispatcherQueue.EnqueueOrInvokeAsync(() =>
 								{
+									if (!IsCurrentPropertyRequest(item, request))
+										return;
+
 									var properties = extraProperties?.Result;
 									if (extraProperties is not null && properties is null)
 										throw new InvalidOperationException("A file-property lookup did not return properties.");
@@ -1819,10 +1886,10 @@ namespace Files.App.ViewModels
 								},
 								Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
-								await Task.Run(() => SetFileTag(item));
+								await Task.Run(() => SetFileTag(item, request));
 
 								if (isItemNetwork)
-									_ = LoadExtendedFilePropertiesInBackgroundAsync(item, matchingStorageFile, token);
+									_ = LoadExtendedFilePropertiesInBackgroundAsync(item, matchingStorageFile, request);
 
 								wasSyncStatusLoaded = true;
 							}
@@ -1840,8 +1907,14 @@ namespace Files.App.ViewModels
 									token.ThrowIfCancellationRequested();
 									await dispatcherQueue.EnqueueOrInvokeAsync(() =>
 									{
+										if (!IsCurrentPropertyRequest(item, request))
+											return;
+
 										item.ItemNameRaw = matchingStorageFolder.DisplayName;
 									});
+									if (!IsCurrentPropertyRequest(item, request))
+										return;
+
 									await fileListCache.AddDisplayName(item.GetRequiredPath(), matchingStorageFolder.DisplayName);
 									if (folderSettings.DirectorySortOption == SortOption.Name && !isLoadingItems)
 									{
@@ -1863,6 +1936,9 @@ namespace Files.App.ViewModels
 
 								await dispatcherQueue.EnqueueOrInvokeAsync(() =>
 								{
+									if (!IsCurrentPropertyRequest(item, request))
+										return;
+
 									item.FolderRelativeId = matchingStorageFolder.FolderRelativeId;
 									item.SyncStatusUI = CloudDriveSyncStatusUI.FromCloudDriveSyncStatus(syncStatus);
 									item.FileFRN = fileFRN;
@@ -1897,7 +1973,7 @@ namespace Files.App.ViewModels
 								},
 								Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
-								await Task.Run(() => SetFileTag(item));
+								await Task.Run(() => SetFileTag(item, request));
 								wasSyncStatusLoaded = true;
 							}
 						}
@@ -1920,6 +1996,9 @@ namespace Files.App.ViewModels
 
 							await dispatcherQueue.EnqueueOrInvokeAsync(() =>
 							{
+								if (!IsCurrentPropertyRequest(item, request))
+									return;
+
 								// Reset cloud sync status icon
 								item.SyncStatusUI = new CloudDriveSyncStatusUI();
 
@@ -1927,7 +2006,7 @@ namespace Files.App.ViewModels
 							},
 							Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
 
-							await Task.Run(() => SetFileTag(item));
+							await Task.Run(() => SetFileTag(item, request));
 						});
 					}
 					else
@@ -1939,7 +2018,7 @@ namespace Files.App.ViewModels
 							{
 								await Task.Delay(500);
 								token.ThrowIfCancellationRequested();
-								await LoadThumbnailAsync(item, token);
+								await LoadThumbnailAsync(item, request, token);
 							});
 						}
 					}
@@ -1952,6 +2031,9 @@ namespace Files.App.ViewModels
 						await SafetyExtensions.IgnoreExceptions(() =>
 							dispatcherQueue.EnqueueOrInvokeAsync(() =>
 							{
+								if (!IsCurrentPropertyRequest(item, request))
+									return;
+
 								group.Model.ImageSource = groupImage;
 								group.InitializeExtendedGroupHeaderInfoAsync();
 							}));
@@ -2266,6 +2348,7 @@ namespace Files.App.ViewModels
 			if (string.IsNullOrEmpty(path))
 				return;
 
+			var cancellationToken = addFilesCTS.Token;
 			try
 			{
 				// Only one instance at a time should access this function
@@ -2280,6 +2363,7 @@ namespace Files.App.ViewModels
 
 			try
 			{
+				cancellationToken.ThrowIfCancellationRequested();
 				// Drop all the other waiting instances
 				semaphoreCTS.Cancel();
 				semaphoreCTS = new CancellationTokenSource();
@@ -2297,42 +2381,52 @@ namespace Files.App.ViewModels
 					{
 						var libItem = new LibraryItem(library);
 						foreach (var folder in library.Folders)
-							await RapidAddItemsToCollectionAsync(folder, libItem);
+							await RapidAddItemsToCollectionAsync(folder, cancellationToken, libItem);
 					}
 				}
 				else
 				{
-					await RapidAddItemsToCollectionAsync(path);
+					await RapidAddItemsToCollectionAsync(path, cancellationToken);
 				}
 
+				cancellationToken.ThrowIfCancellationRequested();
 				ItemLoadStatusChanged?.Invoke(this, new ItemLoadStatusChangedEventArgs() { Status = ItemLoadStatusChangedEventArgs.ItemLoadStatus.Complete, PreviousDirectory = previousDir, Path = path });
 				IsLoadingItems = false;
 
 				if (Interlocked.Exchange(ref desktopIniUpdateTask, null) is Task task)
 					await task;
 
+				cancellationToken.ThrowIfCancellationRequested();
 				AdaptiveLayoutHelpers.ApplyAdaptativeLayout(folderSettings, filesAndFolders.ToList());
+			}
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+			{
+				return;
 			}
 			finally
 			{
 				// Make sure item count is updated
-				DirectoryInfoUpdated?.Invoke(this, EventArgs.Empty);
+				if (!cancellationToken.IsCancellationRequested)
+					DirectoryInfoUpdated?.Invoke(this, EventArgs.Empty);
 				enumFolderSemaphore.Release();
 			}
 
-			postLoadCallback?.Invoke();
+			if (!cancellationToken.IsCancellationRequested)
+				postLoadCallback?.Invoke();
 		}
 
-		private async Task RapidAddItemsToCollectionAsync(string? path, LibraryItem? library = null)
+		private async Task RapidAddItemsToCollectionAsync(string? path, CancellationToken cancellationToken, LibraryItem? library = null)
 		{
 			if (string.IsNullOrEmpty(path))
 				return;
 
+			cancellationToken.ThrowIfCancellationRequested();
 			var stopwatch = new Stopwatch();
 			stopwatch.Start();
 
 			var isRecycleBin = path.StartsWith(Constants.UserEnvironmentPaths.RecycleBinPath, StringComparison.Ordinal);
-			var enumerated = await EnumerateItemsFromStandardFolderAsync(path, addFilesCTS.Token, library);
+			var enumerated = await EnumerateItemsFromStandardFolderAsync(path, cancellationToken, library);
+			cancellationToken.ThrowIfCancellationRequested();
 
 			// Hide progressbar after enumeration
 			IsLoadingItems = false;
@@ -2345,12 +2439,14 @@ namespace Files.App.ViewModels
 					currentStorageFolder ??= await FilesystemTasks.Wrap(() => StorageFileExtensions.DangerousGetFolderWithPathFromPathAsync(path));
 					var syncStatus = enumeratedCloudSyncStatus ?? await CheckCloudDriveSyncStatusAsync(currentStorageFolder?.Item);
 
+					cancellationToken.ThrowIfCancellationRequested();
 					PageTypeUpdated?.Invoke(this, new PageTypeUpdatedEventArgs()
 					{
 						IsTypeCloudDrive = syncStatus != CloudDriveSyncStatus.NotSynced && syncStatus != CloudDriveSyncStatus.Unknown,
 						IsTypeGitRepository = IsValidGitDirectory
 					});
 
+					cancellationToken.ThrowIfCancellationRequested();
 					if (!HasNoWatcher)
 						WatchForDirectoryChanges(path, syncStatus);
 					if (IsValidGitDirectory)
@@ -2361,6 +2457,7 @@ namespace Files.App.ViewModels
 				case 1:
 					PageTypeUpdated?.Invoke(this, new PageTypeUpdatedEventArgs() { IsTypeCloudDrive = false, IsTypeRecycleBin = isRecycleBin });
 					currentStorageFolder ??= await FilesystemTasks.Wrap(() => StorageFileExtensions.DangerousGetFolderWithPathFromPathAsync(path));
+					cancellationToken.ThrowIfCancellationRequested();
 					if (!HasNoWatcher)
 						_ = WatchForStorageFolderChangesAsync(currentStorageFolder?.Item);
 					break;
@@ -2368,6 +2465,7 @@ namespace Files.App.ViewModels
 				// Watch for changes using Win32 in Box Drive folder (#7428) and network drives (#5869)
 				case 2:
 					PageTypeUpdated?.Invoke(this, new PageTypeUpdatedEventArgs() { IsTypeCloudDrive = false });
+					cancellationToken.ThrowIfCancellationRequested();
 					if (!HasNoWatcher)
 						WatchForWin32FolderChanges(path);
 					break;
@@ -2376,13 +2474,6 @@ namespace Files.App.ViewModels
 				case -1:
 				default:
 					break;
-			}
-
-			if (IsLoadingCancelled)
-			{
-				IsLoadingCancelled = false;
-				IsLoadingItems = false;
-				return;
 			}
 
 			stopwatch.Stop();
@@ -2476,6 +2567,11 @@ namespace Files.App.ViewModels
 				.WithTimeoutAsync(TimeSpan.FromSeconds(5));
 			}
 
+			if (cancellationToken.IsCancellationRequested)
+			{
+				hFile?.Dispose();
+				return -1;
+			}
 			if (!enumFromStorageFolder && hFile is not null && !hFile.IsInvalid)
 			{
 				// Enumerate with the handle opened above; rootFolder only used for Bitlocker
@@ -2539,6 +2635,7 @@ namespace Files.App.ViewModels
 				hFile?.Dispose();
 
 				var basicProps = await rootFolder?.GetBasicPropertiesAsync();
+				cancellationToken.ThrowIfCancellationRequested();
 				var currentFolder = library ?? new ListedItem(rootFolder?.FolderRelativeId ?? string.Empty)
 				{
 					PrimaryItemAttribute = StorageItemTypes.Folder,
@@ -2612,6 +2709,7 @@ namespace Files.App.ViewModels
 					hFile.Dispose();
 					await EnumFromStorageFolderAsync(path, rootFolder, currentStorageFolder, cancellationToken);
 
+					cancellationToken.ThrowIfCancellationRequested();
 					// errorCode == ERROR_ACCESS_DENIED
 					if (filesAndFolders.Count == 0 && errorCode == 0x5)
 					{
@@ -2626,21 +2724,11 @@ namespace Files.App.ViewModels
 				{
 					await Task.Run(async () =>
 					{
-						List<ListedItem> fileList = await Win32StorageEnumerator.ListEntries(path, hFile, findData, cancellationToken, -1, GetPreloadIconSize(), intermediateAction: async (intermediateList) =>
-						{
-							filesAndFolders.AddRange(intermediateList);
+						var publication = new EnumerationPublication();
+						var fileList = await Win32StorageEnumerator.ListEntries(path, hFile, findData, cancellationToken, -1, GetPreloadIconSize(),
+							batch => PublishEnumerationBatchAsync(batch, publication, cancellationToken));
 
-							// The stable sort lands new items in final position without reordering visible ones; capped for huge listings
-							if (filesAndFolders.Count <= 10_000)
-								await OrderFilesAndFoldersAsync();
-
-							await ApplyFilesAndFoldersChangesAsync();
-						});
-
-						filesAndFolders.AddRange(fileList);
-
-						await OrderFilesAndFoldersAsync();
-						await ApplyFilesAndFoldersChangesAsync();
+						await PublishEnumerationBatchAsync(fileList, publication, cancellationToken, isFinal: true);
 						// Not awaited here: with Low priority these don't run until the UI thread goes idle
 						// after the final list update, which would delay load completion and watcher setup.
 						// The desktop.ini task is awaited before applying the adaptive layout, which reads DesktopIni.
@@ -2648,8 +2736,10 @@ namespace Files.App.ViewModels
 						desktopIniUpdateTask = UpdateDesktopIniAsync(workingDirectory, cancellationToken);
 					});
 
+					cancellationToken.ThrowIfCancellationRequested();
 					// Cache the resolved folder so the post-enum switch reuses it.
 					currentStorageFolder ??= await FilesystemTasks.Wrap(() => StorageFileExtensions.DangerousGetFolderWithPathFromPathAsync(path));
+					cancellationToken.ThrowIfCancellationRequested();
 					rootFolder ??= currentStorageFolder?.Item;
 					if (rootFolder is not null)
 					{
@@ -2666,6 +2756,28 @@ namespace Files.App.ViewModels
 					return 0;
 				}
 			}
+		}
+
+		private async Task PublishEnumerationBatchAsync(List<ListedItem> batch, EnumerationPublication publication, CancellationToken cancellationToken, bool isFinal = false)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			if (publication.ShouldSortBeforeAppend(filesAndFolders.Count, batch.Count, isFinal))
+			{
+				await OrderFilesAndFoldersAsync(cancellationToken);
+				cancellationToken.ThrowIfCancellationRequested();
+			}
+
+			filesAndFolders.AddRange(batch);
+
+			var update = publication.GetUpdate(filesAndFolders.Count, Environment.TickCount64, isFinal);
+			if (update == EnumerationUpdate.Skip)
+				return;
+
+			if (update == EnumerationUpdate.SortAndApply)
+				await OrderFilesAndFoldersAsync(cancellationToken);
+
+			await ApplyFilesAndFoldersChangesAsync(cancellationToken);
+			cancellationToken.ThrowIfCancellationRequested();
 		}
 
 		private async Task EnumFromStorageFolderAsync(string path, BaseStorageFolder? rootFolder, StorageFolderWithPath? currentStorageFolder, CancellationToken cancellationToken)
@@ -2689,38 +2801,30 @@ namespace Files.App.ViewModels
 			{
 				await Task.Run(async () =>
 				{
-					List<ListedItem> finalList = await UniversalStorageEnumerator.ListEntries(
+					var publication = new EnumerationPublication();
+					var finalList = await UniversalStorageEnumerator.ListEntries(
 						rootFolder,
 						currentStorageFolder,
 						cancellationToken,
 						-1,
 						GetPreloadIconSize(),
-						async (intermediateList) =>
-						{
-							filesAndFolders.AddRange(intermediateList);
+						batch => PublishEnumerationBatchAsync(batch, publication, cancellationToken));
 
-							// The stable sort lands new items in final position without reordering visible ones; capped for huge listings
-							if (filesAndFolders.Count <= 10_000)
-								await OrderFilesAndFoldersAsync();
-
-							await ApplyFilesAndFoldersChangesAsync();
-						});
-
-					filesAndFolders.AddRange(finalList);
-
-					await OrderFilesAndFoldersAsync();
-					await ApplyFilesAndFoldersChangesAsync();
+					await PublishEnumerationBatchAsync(finalList, publication, cancellationToken, isFinal: true);
 				}, cancellationToken);
 
+				cancellationToken.ThrowIfCancellationRequested();
 				IsLocationUnavailable = false;
 			}
 			catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) // Password dialog dismissed
 			{
 				ShowLocationUnavailable(LocationUnavailableKind.PasswordRequired);
 			}
-
-			if (rootFolder is IPasswordProtectedItem ppiu)
-				ppiu.PasswordRequestedCallback = null;
+			finally
+			{
+				if (rootFolder is IPasswordProtectedItem ppiu)
+					ppiu.PasswordRequestedCallback = null;
+			}
 		}
 
 		private void CheckForSolutionFile()
@@ -2861,6 +2965,7 @@ namespace Files.App.ViewModels
 			if (rootFolder is null)
 				return;
 
+			var watcherToken = watcherCTS.Token;
 			await Task.Run(() =>
 			{
 				var options = new QueryOptions()
@@ -2877,12 +2982,14 @@ namespace Files.App.ViewModels
 					var itemQueryResult = rootFolder.CreateItemQueryWithOptions(options).ToStorageItemQueryResult()
 						?? throw new InvalidOperationException("The folder query could not be converted to a storage query.");
 
+					if (watcherToken.IsCancellationRequested)
+						return;
 					itemQueryResult.ContentsChanged += ItemQueryResult_ContentsChanged;
 
 					// Just get one item to start getting notifications
 					var watchedItemsOperation = itemQueryResult.GetItemsAsync(0, 1);
 
-					watcherCTS.Token.Register(() =>
+					watcherToken.Register(() =>
 					{
 						itemQueryResult.ContentsChanged -= ItemQueryResult_ContentsChanged;
 						watchedItemsOperation?.Cancel();
@@ -3204,6 +3311,22 @@ namespace Files.App.ViewModels
 			const int UPDATE_BATCH_SIZE = 32;
 			var sampler = new IntervalSampler(200);
 			var updateQueue = new Queue<string>();
+			var pendingUpdates = new HashSet<string>(StringComparer.Ordinal);
+
+			async Task FlushUpdateBatchAsync()
+			{
+				if (updateQueue.Count == 0 || cancellationToken.IsCancellationRequested)
+					return;
+
+				var batch = new List<string>(Math.Min(updateQueue.Count, UPDATE_BATCH_SIZE));
+				while (batch.Count < UPDATE_BATCH_SIZE && updateQueue.TryDequeue(out var path))
+				{
+					pendingUpdates.Remove(path);
+					batch.Add(path);
+				}
+
+				await UpdateFilesOrFoldersAsync(batch, hasSyncStatus);
+			}
 
 			var anyEdits = false;
 			ListedItem? lastItemAdded = null;
@@ -3249,7 +3372,7 @@ namespace Files.App.ViewModels
 										break;
 
 									case FILE_ACTION_MODIFIED:
-										if (!updateQueue.Contains(operation.FileName))
+										if (pendingUpdates.Add(operation.FileName))
 											updateQueue.Enqueue(operation.FileName);
 										break;
 
@@ -3322,21 +3445,11 @@ namespace Files.App.ViewModels
 								await HandleChangesOccurredAsync();
 						}
 
-						var itemsToUpdate = new List<string>();
-						for (var i = 0; i < UPDATE_BATCH_SIZE && updateQueue.Count > 0; i++)
-							itemsToUpdate.Add(updateQueue.Dequeue());
-
-						await UpdateFilesOrFoldersAsync(itemsToUpdate, hasSyncStatus);
+						await FlushUpdateBatchAsync();
 					}
 
 					if (updateQueue.Count > 0)
-					{
-						var itemsToUpdate = new List<string>();
-						for (var i = 0; i < UPDATE_BATCH_SIZE && updateQueue.Count > 0; i++)
-							itemsToUpdate.Add(updateQueue.Dequeue());
-
-						await UpdateFilesOrFoldersAsync(itemsToUpdate, hasSyncStatus);
-					}
+						await FlushUpdateBatchAsync();
 
 					if (anyEdits && sampler.CheckNow())
 						await HandleChangesOccurredAsync();
@@ -3477,12 +3590,31 @@ namespace Files.App.ViewModels
 			return null;
 		}
 
-		private async Task UpdateFilesOrFoldersAsync(IEnumerable<string> paths, bool hasSyncStatus)
+		private async Task UpdateFilesOrFoldersAsync(List<string> paths, bool hasSyncStatus)
 		{
+			if (paths.Count == 0)
+				return;
+
+			// Retry the first row for each path, in the original notification order.
+			var firstByPath = new Dictionary<string, ListedItem?>(paths.Count, StringComparer.OrdinalIgnoreCase);
+			foreach (var path in paths)
+				firstByPath.TryAdd(path, null);
+
+			var remaining = firstByPath.Count;
+			foreach (var row in filesAndFolders.ToList())
+			{
+				if (row.ItemPath is { } key && firstByPath.TryGetValue(key, out var first) && first is null)
+				{
+					firstByPath[key] = row;
+					if (--remaining == 0)
+						break;
+				}
+			}
+
 			foreach (var path in paths)
 			{
-				var item = filesAndFolders.ToList().FirstOrDefault(x => x.GetRequiredPath().Equals(path, StringComparison.OrdinalIgnoreCase));
-				if (item is not null && item.NeedsDelayedThumbnailLoad)
+				var item = firstByPath[path];
+				if (item is not null && item.NeedsDelayedThumbnailLoad && item.DelayedThumbnail is { } request && IsCurrentImageRequest(item, request))
 				{
 					App.Logger.LogInformation("FILE_ACTION_MODIFIED thumbnail retry triggered [{Id}] '{Extension}'.", path.GetHashCode(), Path.GetExtension(path));
 
@@ -3496,7 +3628,12 @@ namespace Files.App.ViewModels
 
 					var debounceCts = new CancellationTokenSource();
 					var debounceToken = debounceCts.Token;
-					thumbnailRetryDebounce[path] = debounceCts;
+					if (!thumbnailRetryDebounce.TryAdd(path, debounceCts))
+					{
+						debounceCts.Dispose();
+						continue;
+					}
+					request.RetryTimer = debounceCts;
 
 					_ = Task.Delay(500, debounceToken)
 						.ContinueWith(_ =>
@@ -3505,9 +3642,11 @@ namespace Files.App.ViewModels
 								return Task.CompletedTask;
 
 							debounceCts.Dispose();
+							if (!ReferenceEquals(item.DelayedThumbnail, request) || !IsCurrentImageRequest(item, request))
+								return Task.CompletedTask;
 
 							item.NeedsDelayedThumbnailLoad = false;
-							return LoadThumbnailAsync(item, debounceToken);
+							return LoadThumbnailAsync(item, request, debounceToken);
 						}, debounceToken, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)
 						.Unwrap();
 				}
@@ -3524,7 +3663,8 @@ namespace Files.App.ViewModels
 
 			try
 			{
-				var matchingItems = filesAndFolders.ToList().Where(x => paths.Any(p => p.Equals(x.ItemPath, StringComparison.OrdinalIgnoreCase))).ToList();
+				// Refresh the snapshot after acquiring the semaphore and include duplicate rows.
+				var matchingItems = filesAndFolders.ToList().Where(x => x.ItemPath is { } key && firstByPath.ContainsKey(key)).ToList();
 				var results = await Task.WhenAll(matchingItems.Select(x => GetFileOrFolderUpdateInfoAsync(x, hasSyncStatus)));
 				await Task.WhenAll(matchingItems.Select(ShellPropertyValueLoader.ReloadAsync));
 
@@ -3835,17 +3975,6 @@ namespace Files.App.ViewModels
 			searchCTS?.Cancel();
 		}
 
-		public void UpdateDateDisplay()
-		{
-			App.Logger.LogDebug($"UpdateDateDisplay: itemCount={filesAndFolders.Count}");
-
-			foreach (var item in filesAndFolders)
-			{
-				if (item.IsRealChanges)
-					item.UpdateReal();
-			}
-		}
-
 		public void Dispose()
 		{
 			if (isDisposed)
@@ -3910,7 +4039,8 @@ namespace Files.App.ViewModels
 		{
 			Starting,
 			InProgress,
-			Complete
+			Complete,
+			Canceled
 		}
 
 		public ItemLoadStatus Status { get; set; }

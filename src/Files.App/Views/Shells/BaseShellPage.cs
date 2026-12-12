@@ -4,6 +4,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Navigation;
 using System.Runtime.CompilerServices;
@@ -20,7 +21,9 @@ namespace Files.App.Views.Shells
 	{
 		private DispatcherQueueTimer? _updateDateDisplayTimer;
 
-		private DateTimeFormats _lastDateTimeFormats;
+		private int _dateFormatChanged;
+
+		private TimeZoneInfo _lastDateTimeZone = TimeZoneInfo.Local;
 
 		private (StatusBarViewModel?, int, int, StatusBarItemCountFormat) _lastStatusBarItemCountState;
 
@@ -159,7 +162,7 @@ namespace Files.App.Views.Shells
 					{
 						_IsCurrentInstanceTCS.TrySetResult();
 						_updateDateDisplayTimer?.Start();
-						ShellViewModel?.UpdateDateDisplay();
+						UpdateDateDisplay();
 					}
 					else
 					{
@@ -225,7 +228,7 @@ namespace Files.App.Views.Shells
 			_updateDateDisplayTimer = DispatcherQueue.CreateTimer();
 			_updateDateDisplayTimer.Interval = TimeSpan.FromSeconds(1);
 			_updateDateDisplayTimer.Tick += UpdateDateDisplayTimer_Tick;
-			_lastDateTimeFormats = userSettingsService.GeneralSettingsService.DateTimeFormat;
+			userSettingsService.OnSettingChangedEvent += DateFormat_SettingChanged;
 
 			App.AppModel.PropertyChanged += AppModel_PropertyChanged;
 		}
@@ -684,6 +687,9 @@ namespace Files.App.Views.Shells
 					ToolbarViewModel.CanGoForward = ItemDisplay.CanGoForward || columnCanNavigateForward;
 					SetLoadingIndicatorForTabs(true);
 					break;
+				case ItemLoadStatusChangedEventArgs.ItemLoadStatus.Canceled:
+					SetLoadingIndicatorForTabs(false);
+					break;
 				case ItemLoadStatusChangedEventArgs.ItemLoadStatus.Complete:
 					SetLoadingIndicatorForTabs(false);
 
@@ -875,19 +881,38 @@ namespace Files.App.Views.Shells
 
 		public abstract void NavigateToPath(string? navigationPath, Type? sourcePageType, NavigationArguments? navArgs = null);
 
+		private void DateFormat_SettingChanged(object? sender, SettingChangedEventArgs e)
+		{
+			// A row may have been realized between two changes back to the same format.
+			if (e.SettingName is nameof(userSettingsService.GeneralSettingsService.DateTimeFormat))
+				Interlocked.Exchange(ref _dateFormatChanged, 1);
+		}
+
 		private void UpdateDateDisplayTimer_Tick(object sender, object e)
 		{
-			if (App.AppModel.IsMainWindowClosed)
+			if (isDisposed || !IsCurrentInstance || App.AppModel.IsMainWindowClosed)
 				return;
 
-			if (userSettingsService.GeneralSettingsService.DateTimeFormat != _lastDateTimeFormats)
+			var formatChanged = Interlocked.Exchange(ref _dateFormatChanged, 0) != 0;
+			var zone = TimeZoneInfo.Local;
+			if (formatChanged || !ReferenceEquals(zone, _lastDateTimeZone) || userSettingsService.GeneralSettingsService.DateTimeFormat == DateTimeFormats.Application)
 			{
-				_lastDateTimeFormats = userSettingsService.GeneralSettingsService.DateTimeFormat;
-				ShellViewModel?.UpdateDateDisplay();
+				_lastDateTimeZone = zone;
+				UpdateDateDisplay();
 			}
-			else if (userSettingsService.GeneralSettingsService.DateTimeFormat == DateTimeFormats.Application)
+		}
+
+		[DynamicWindowsRuntimeCast(typeof(SelectorItem))]
+		private void UpdateDateDisplay()
+		{
+			// Only Details binds live date columns. Include buffered rows so scrolling needs no extra tick.
+			if (ContentPage is not DetailsLayoutPage details || details.FileList?.ItemsPanelRoot is not { } panel)
+				return;
+
+			foreach (var child in panel.Children)
 			{
-				ShellViewModel?.UpdateDateDisplay();
+				if (child is SelectorItem { Content: ListedItem item })
+					item.UpdateReal();
 			}
 		}
 
@@ -945,6 +970,7 @@ namespace Files.App.Views.Shells
 			if (_updateDateDisplayTimer is not null)
 			{
 				_updateDateDisplayTimer.Tick -= UpdateDateDisplayTimer_Tick;
+				userSettingsService.OnSettingChangedEvent -= DateFormat_SettingChanged;
 				_updateDateDisplayTimer = null;
 			}
 			cancellationTokenSource.Dispose();

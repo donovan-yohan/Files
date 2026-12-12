@@ -33,7 +33,34 @@ namespace Files.App.Utils
 
 		public byte[]? PreloadedIconData { get; set; }
 
+		internal sealed class ImageRequest(ListedItem owner, int generation, string? path, uint size, float dpi, CancellationToken loadToken)
+		{
+			internal ListedItem Owner { get; } = owner;
+			internal int Generation { get; } = generation;
+			internal string? Path { get; } = path;
+			internal uint Size { get; } = size;
+			internal float Dpi { get; } = dpi;
+			internal CancellationToken LoadToken { get; } = loadToken;
+			internal CancellationTokenSource? RetryTimer { get; set; }
+		}
+
+		// Keep the initialized bit and realization together so a parked load cannot mark a recycled row ready.
+		private int realization;
+		internal int ImageGeneration => Volatile.Read(ref realization) & ~1;
+
+		internal bool TryInitializeProperties(int generation)
+			=> (Interlocked.CompareExchange(ref realization, generation | 1, generation) & ~1) == generation;
+
+		internal volatile ImageRequest? DelayedThumbnail;
 		public bool NeedsDelayedThumbnailLoad { get; set; }
+
+		internal void InvalidateImageRequests()
+		{
+			Interlocked.Add(ref realization, 2);
+			ItemPropertiesInitialized = false;
+			DelayedThumbnail = null;
+			NeedsDelayedThumbnailLoad = false;
+		}
 
 		private IReadOnlyDictionary<string, ShellPropertyValue>? _ShellPropertyValues;
 		public IReadOnlyDictionary<string, ShellPropertyValue>? ShellPropertyValues
@@ -42,11 +69,16 @@ namespace Files.App.Utils
 			set => SetProperty(ref _ShellPropertyValues, value);
 		}
 
-		private volatile int itemPropertiesInitialized = 0;
 		public bool ItemPropertiesInitialized
 		{
-			get => itemPropertiesInitialized == 1;
-			set => Interlocked.Exchange(ref itemPropertiesInitialized, value ? 1 : 0);
+			get => (Volatile.Read(ref realization) & 1) != 0;
+			set
+			{
+				if (value)
+					Interlocked.Or(ref realization, 1);
+				else
+					Interlocked.And(ref realization, ~1);
+			}
 		}
 
 		public string ItemTooltipText
@@ -201,26 +233,14 @@ namespace Files.App.Utils
 		public BitmapImage? IconOverlay
 		{
 			get => iconOverlay;
-			set
-			{
-				if (value is not null)
-				{
-					SetProperty(ref iconOverlay, value);
-				}
-			}
+			set => SetProperty(ref iconOverlay, value);
 		}
 
 		private BitmapImage? shieldIcon;
 		public BitmapImage? ShieldIcon
 		{
 			get => shieldIcon;
-			set
-			{
-				if (value is not null)
-				{
-					SetProperty(ref shieldIcon, value);
-				}
-			}
+			set => SetProperty(ref shieldIcon, value);
 		}
 
 		private string? itemPath;
@@ -327,24 +347,35 @@ namespace Files.App.Utils
 
 		public long FileSizeBytes { get; set; }
 
+		// A virtualized row can be read long after its last notification. Never publish from a getter:
+		// a tooltip read must not consume a pending column refresh, even if the clock then moves back.
+		protected static string ReadDateLabel(ref string? lastNotified, DateTimeOffset? timestamp)
+		{
+			var label = timestamp is { } date ? dateTimeFormatter.ToShortLabel(date) : string.Empty;
+			if (label != lastNotified)
+				lastNotified = null;
+
+			return label;
+		}
+
 		private string? itemDateModified;
 		public string? ItemDateModified
 		{
-			get => itemDateModified;
+			get => ReadDateLabel(ref itemDateModified, ItemDateModifiedReal);
 			private set => SetProperty(ref itemDateModified, value);
 		}
 
 		private string? itemDateCreated;
 		public string? ItemDateCreated
 		{
-			get => itemDateCreated;
+			get => ReadDateLabel(ref itemDateCreated, ItemDateCreatedReal);
 			private set => SetProperty(ref itemDateCreated, value);
 		}
 
 		private string? itemDateAccessed;
 		public string? ItemDateAccessed
 		{
-			get => itemDateAccessed;
+			get => ReadDateLabel(ref itemDateAccessed, ItemDateAccessedReal);
 			private set => SetProperty(ref itemDateAccessed, value);
 		}
 
@@ -354,8 +385,8 @@ namespace Files.App.Utils
 			get => itemDateModifiedReal;
 			set
 			{
-				ItemDateModified = dateTimeFormatter.ToShortLabel(value);
 				itemDateModifiedReal = value;
+				ItemDateModified = dateTimeFormatter.ToShortLabel(value);
 			}
 		}
 
@@ -365,8 +396,8 @@ namespace Files.App.Utils
 			get => itemDateCreatedReal;
 			set
 			{
-				ItemDateCreated = dateTimeFormatter.ToShortLabel(value);
 				itemDateCreatedReal = value;
+				ItemDateCreated = dateTimeFormatter.ToShortLabel(value);
 			}
 		}
 
@@ -376,8 +407,8 @@ namespace Files.App.Utils
 			get => itemDateAccessedReal;
 			set
 			{
-				ItemDateAccessed = dateTimeFormatter.ToShortLabel(value);
 				itemDateAccessedReal = value;
+				ItemDateAccessed = dateTimeFormatter.ToShortLabel(value);
 			}
 		}
 
@@ -510,10 +541,6 @@ namespace Files.App.Utils
 
 		public string? Key { get; set; }
 
-		public virtual bool IsRealChanges =>  ItemDateAccessed != dateTimeFormatter.ToShortLabel(ItemDateAccessedReal)
-			|| ItemDateCreated != dateTimeFormatter.ToShortLabel(ItemDateCreatedReal)
-			|| ItemDateModified != dateTimeFormatter.ToShortLabel(ItemDateModifiedReal);
-
 		public virtual void UpdateReal()
 		{
 			ItemDateAccessed = dateTimeFormatter.ToShortLabel(ItemDateAccessedReal);
@@ -540,7 +567,7 @@ namespace Files.App.Utils
 		private string? itemDateDeleted;
 		public string? ItemDateDeleted
 		{
-			get => itemDateDeleted;
+			get => ReadDateLabel(ref itemDateDeleted, ItemDateDeletedReal);
 			private set
 			{
 				SetProperty(ref itemDateDeleted, value);
@@ -552,14 +579,11 @@ namespace Files.App.Utils
 			get => itemDateDeletedReal;
 			set
 			{
-				ItemDateDeleted = dateTimeFormatter.ToShortLabel(value);
 				itemDateDeletedReal = value;
+				ItemDateDeleted = dateTimeFormatter.ToShortLabel(value);
 			}
 		}
 
-
-		public override bool IsRealChanges => base.IsRealChanges
-			|| ItemDateDeleted != dateTimeFormatter.ToShortLabel(ItemDateDeletedReal);
 
 		public override void UpdateReal()
 		{
@@ -767,9 +791,6 @@ namespace Files.App.Utils
 		}
 
 
-		public override bool IsRealChanges => base.IsRealChanges
-			|| GitLastCommitDateHumanized != CreateGitLastCommitDateHumanized(GitLastCommitDate);
-
 		public override void UpdateReal()
 		{
 			base.UpdateReal();
@@ -785,7 +806,7 @@ namespace Files.App.Utils
 		private string? _GitLastCommitDateHumanized;
 		public string? GitLastCommitDateHumanized
 		{
-			get => _GitLastCommitDateHumanized;
+			get => ReadDateLabel(ref _GitLastCommitDateHumanized, GitLastCommitDate);
 			set => SetProperty(ref _GitLastCommitDateHumanized, value);
 		}
 

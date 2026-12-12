@@ -60,6 +60,7 @@ namespace Files.App.Views.Layouts
 		private DispatcherQueueTimer? itemResizeTimer;
 		private Func<CancellationToken, Task>? pendingItemIconReload;
 		private CancellationTokenSource? activeItemIconReload;
+		private readonly ConditionalWeakTable<SelectorItem, ListedItem> imageOwners = new();
 		private readonly HashSet<ListedItem> itemsRecycledWhileResizing = new(ReferenceEqualityComparer.Instance);
 
 		private readonly DragEventHandler Item_DragOverEventHandler;
@@ -951,7 +952,7 @@ namespace Files.App.Views.Layouts
 			if (parameter is not null && !parameter.IsLayoutSwitch)
 			{
 				var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
-				shellViewModel.CancelLoadAndClearFiles();
+				shellViewModel.CancelLoadAndClearFiles(navigatingAway: true);
 			}
 		}
 
@@ -1394,14 +1395,14 @@ namespace Files.App.Views.Layouts
 				return;
 
 			// Collected on the UI thread; the container/panel APIs are UI-affine
-			var itemsToLoad = new List<ListedItem>();
+			var itemsToLoad = new List<(ListedItem Item, int Generation)>();
 			var (first, last) = GetVisibleIndexRange();
 			if (first >= 0 && last >= first)
 			{
 				for (var i = first; i <= last; i++)
 				{
 					if (ItemsControl.ContainerFromIndex(i) is SelectorItem { Content: ListedItem item } && !item.ItemPropertiesInitialized)
-						itemsToLoad.Add(item);
+						itemsToLoad.Add((item, item.ImageGeneration));
 				}
 			}
 			else if (ItemsControl.ItemsPanelRoot is { } panel)
@@ -1410,17 +1411,20 @@ namespace Files.App.Views.Layouts
 				foreach (var child in panel.Children)
 				{
 					if (child is SelectorItem { Content: ListedItem item } && !item.ItemPropertiesInitialized)
-						itemsToLoad.Add(item);
+						itemsToLoad.Add((item, item.ImageGeneration));
 				}
 			}
 
 			if (itemsToLoad.Count is not 0)
-				_ = Parallel.ForEachAsync(itemsToLoad, (item, _) => new ValueTask(LoadItemExtendedPropertiesAsync(item, shellViewModel)));
+				_ = Parallel.ForEachAsync(itemsToLoad, (entry, _) => new ValueTask(LoadItemExtendedPropertiesAsync(entry.Item, shellViewModel, entry.Generation)));
 		}
 
-		private static async Task LoadItemExtendedPropertiesAsync(ListedItem item, ShellViewModel shellViewModel)
+		private static async Task LoadItemExtendedPropertiesAsync(ListedItem item, ShellViewModel shellViewModel, int generation)
 		{
-			await shellViewModel.LoadExtendedItemPropertiesAsync(item);
+			if (item.ImageGeneration != generation)
+				return;
+
+			await shellViewModel.LoadExtendedItemPropertiesAsync(item, imageGeneration: generation);
 			if (shellViewModel.EnabledGitProperties is not GitProperties.None && item is IGitItem gitItem)
 				await shellViewModel.LoadGitPropertiesAsync(gitItem);
 		}
@@ -1476,27 +1480,32 @@ namespace Files.App.Views.Layouts
 
 		private void RefreshItem(SelectorItem container, object item, bool inRecycleQueue, ContainerContentChangingEventArgs args)
 		{
+			// During recycling WinUI may already have cleared the content or rebound the container.
+			imageOwners.TryGetValue(container, out var previous);
 			if (inRecycleQueue)
 			{
 				UpdateItemToolTip(container, null);
-				if (container.Content is ListedItem recycledItem)
-				{
-					var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
-					shellViewModel.CancelExtendedPropertiesLoadingForItem(recycledItem);
-					// A style change can recycle a row and immediately realize it again.
-					if (itemResizeTimer?.IsRunning == true)
-					{
-						recycledItem.ItemPropertiesInitialized = false;
-						itemsRecycledWhileResizing.Add(recycledItem);
-					}
-					else
-						shellViewModel.ReleaseExtendedProperties(recycledItem);
-				}
-				return;
+				previous ??= item as ListedItem ?? container.Content as ListedItem;
 			}
 
-			if (item is ListedItem listedItem)
+			if (previous is not null && (inRecycleQueue || !ReferenceEquals(previous, item)))
 			{
+				imageOwners.Remove(container);
+				var shellViewModel = ParentShellPageInstance.GetRequiredShellViewModel();
+				// A style change can recycle a row and immediately realize it again.
+				if (itemResizeTimer?.IsRunning == true)
+				{
+					shellViewModel.CancelExtendedPropertiesLoadingForItem(previous);
+					itemsRecycledWhileResizing.Add(previous);
+				}
+				else
+					shellViewModel.ReleaseExtendedProperties(previous);
+			}
+
+			if (!inRecycleQueue && item is ListedItem listedItem)
+			{
+				imageOwners.AddOrUpdate(container, listedItem);
+				var generation = listedItem.ImageGeneration;
 				UpdateItemToolTip(container, listedItem.ItemTooltipText);
 				InitializeDrag(container, listedItem);
 
@@ -1504,24 +1513,24 @@ namespace Files.App.Views.Layouts
 					return;
 
 				if (listedItem.PreloadedIconData is not null && listedItem.FileImage is null)
-					EnqueueItemLoad(container, listedItem, shellViewModel => shellViewModel.ApplyCachedThumbnailOrPreloadedIconAsync(listedItem));
+					EnqueueItemLoad(container, listedItem, generation, shellViewModel => shellViewModel.ApplyCachedThumbnailOrPreloadedIconAsync(listedItem));
 
 				if (!listedItem.ItemPropertiesInitialized)
 				{
 					uint callbackPhase = 3;
-					args.RegisterUpdateCallback(callbackPhase, (s, c) => EnqueueItemLoad(container, listedItem, shellViewModel =>
+					args.RegisterUpdateCallback(callbackPhase, (s, c) => EnqueueItemLoad(container, listedItem, generation, shellViewModel =>
 					{
 						// Rows realized mid-scroll are mostly flung past before the gesture ends; the settle pass loads the ones still visible
 						if (itemResizeTimer?.IsRunning == true || shellViewModel.IsScrollInFlight || listedItem.ItemPropertiesInitialized)
 							return Task.CompletedTask;
 
-						return LoadItemExtendedPropertiesAsync(listedItem, shellViewModel);
+						return LoadItemExtendedPropertiesAsync(listedItem, shellViewModel, generation);
 					}));
 				}
 			}
 		}
 
-		private void EnqueueItemLoad(SelectorItem container, ListedItem item, Func<ShellViewModel, Task> load)
+		private void EnqueueItemLoad(SelectorItem container, ListedItem item, int generation, Func<ShellViewModel, Task> load)
 		{
 			if (ParentShellPageInstance?.ShellViewModel is not { } shellViewModel)
 				return;
@@ -1531,7 +1540,8 @@ namespace Files.App.Views.Layouts
 			{
 				_ = SafetyExtensions.IgnoreExceptions(async () =>
 				{
-					if (ParentShellPageInstance?.ShellViewModel != shellViewModel || !ReferenceEquals(ItemsControl.ItemFromContainer(container), item))
+					if (ParentShellPageInstance?.ShellViewModel != shellViewModel || item.ImageGeneration != generation ||
+						!ReferenceEquals(ItemsControl.ItemFromContainer(container), item))
 						return;
 
 					await load(shellViewModel);
