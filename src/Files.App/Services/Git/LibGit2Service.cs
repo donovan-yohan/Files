@@ -98,8 +98,9 @@ internal sealed partial class LibGit2Service // : IVersionControl
 		if (string.IsNullOrEmpty(repositoryUrl))
 			return string.Empty;
 
-		var repositoryName = repositoryUrl.Split('/').Last();
-		return repositoryName[..repositoryName.LastIndexOf(".git")];
+		// Remote URLs don't always end with ".git", e.g. https://github.com/owner/repo
+		var repositoryName = repositoryUrl.TrimEnd('/', '\\').Split('/', '\\').Last();
+		return repositoryName.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? repositoryName[..^4] : repositoryName;
 	}
 
 	public async Task<BranchItem[]> GetBranchNames(string? path)
@@ -439,11 +440,13 @@ internal sealed partial class LibGit2Service // : IVersionControl
 					if (signature is not null && !string.IsNullOrWhiteSpace(token))
 					{
 						fetchOptions.CredentialsProvider = (url, user, cred)
-							=> new UsernamePasswordCredentials
-							{
-								Username = signature.Name,
-								Password = token
-							};
+							=> IsGitHubUrl(url)
+								? new UsernamePasswordCredentials
+								{
+									Username = signature.Name,
+									Password = token
+								}
+								: null;
 					}
 
 					try
@@ -497,6 +500,13 @@ internal sealed partial class LibGit2Service // : IVersionControl
 			}
 		}
 	}
+
+	// Only GitHub remotes use the saved GitHub sign-in
+	internal static bool IsGitHubUrl(string? url)
+		=> Uri.TryCreate(url, UriKind.Absolute, out var uri)
+			&& uri.Scheme == Uri.UriSchemeHttps
+			&& uri.IsDefaultPort
+			&& uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
 
 	private static bool IsRepoValid(string path)
 	{

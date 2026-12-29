@@ -212,11 +212,13 @@ namespace Files.App.Utils.Git
 				if (!string.IsNullOrWhiteSpace(token))
 				{
 					fetchOptions.CredentialsProvider = (url, user, cred)
-						=> new UsernamePasswordCredentials
-						{
-							Username = signature.Name,
-							Password = token
-						};
+						=> LibGit2Service.IsGitHubUrl(url)
+							? new UsernamePasswordCredentials
+							{
+								Username = signature.Name,
+								Password = token
+							}
+							: null;
 				}
 
 				var pullOptions = new PullOptions
@@ -289,11 +291,13 @@ namespace Files.App.Utils.Git
 				var options = new PushOptions
 				{
 					CredentialsProvider = (url, user, cred)
-						=> new UsernamePasswordCredentials
-						{
-							Username = signature.Name,
-							Password = token
-						},
+						=> LibGit2Service.IsGitHubUrl(url)
+							? new UsernamePasswordCredentials
+							{
+								Username = signature.Name,
+								Password = token
+							}
+							: null,
 					OnPackBuilderProgress = (stage, completed, total) =>
 					{
 						var stageStartPercentage = stage is LibGit2Sharp.Handlers.PackBuilderStage.Counting
@@ -771,7 +775,9 @@ namespace Files.App.Utils.Git
 						{
 							OnTransferProgress = progress =>
 							{
-								cancellationToken.ThrowIfCancellationRequested();
+								if (cancellationToken.IsCancellationRequested)
+									return false;
+
 								statusOperation.ReportProgress(
 									progress.ReceivedObjects,
 									progress.TotalObjects,
@@ -783,7 +789,9 @@ namespace Files.App.Utils.Git
 						},
 						OnCheckoutProgress = (path, completed, total) =>
 						{
-							cancellationToken.ThrowIfCancellationRequested();
+							if (cancellationToken.IsCancellationRequested)
+								return;
+
 							statusOperation.ReportProgress(
 								completed,
 								total,
@@ -794,6 +802,13 @@ namespace Files.App.Utils.Git
 					};
 
 					Repository.Clone(repoUrl, targetDirectory, cloneOptions);
+
+					// Checkout can't be stopped midway
+					if (cancellationToken.IsCancellationRequested)
+					{
+						DeleteClonedRepo(targetDirectory);
+						cancellationToken.ThrowIfCancellationRequested();
+					}
 				}, cancellationToken);
 				result = ReturnResult.Success;
 			}
@@ -813,6 +828,23 @@ namespace Files.App.Utils.Git
 			finally
 			{
 				statusOperation.Complete(result);
+			}
+		}
+
+		private static void DeleteClonedRepo(string path)
+		{
+			try
+			{
+				// Links created by the checkout must not lead outside the clone
+				var options = new System.IO.EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = System.IO.FileAttributes.ReparsePoint };
+				foreach (var file in System.IO.Directory.EnumerateFiles(path, "*", options))
+					System.IO.File.SetAttributes(file, System.IO.FileAttributes.Normal);
+
+				System.IO.Directory.Delete(path, true);
+			}
+			catch (Exception ex)
+			{
+				App.Logger.LogWarning(ex, "Failed to remove a cancelled clone");
 			}
 		}
 

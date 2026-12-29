@@ -12,56 +12,6 @@ namespace Files.App.Helpers
 	{
 		public delegate int SetTitleBarDragRegionDelegate(InputNonClientPointerSource source, SizeInt32 size, double scaleFactor, Func<UIElement, RectInt32?, RectInt32> getScaledRect);
 
-		public static IDisposable WatchTitleBarDragRegion(this Window window, XamlRoot xamlRoot, SetTitleBarDragRegionDelegate setTitleBarDragRegion)
-			=> new TitleBarDragRegionSubscription(window, xamlRoot, setTitleBarDragRegion);
-
-		private sealed partial class TitleBarDragRegionSubscription : IDisposable
-		{
-			private readonly Window window;
-			private readonly AppWindow appWindow;
-			private readonly XamlRoot xamlRoot;
-			private readonly SetTitleBarDragRegionDelegate setTitleBarDragRegion;
-			private double rasterizationScale;
-
-			public TitleBarDragRegionSubscription(Window window, XamlRoot xamlRoot, SetTitleBarDragRegionDelegate setTitleBarDragRegion)
-			{
-				this.window = window;
-				appWindow = window.AppWindow;
-				this.xamlRoot = xamlRoot;
-				this.setTitleBarDragRegion = setTitleBarDragRegion;
-				rasterizationScale = xamlRoot.RasterizationScale;
-				appWindow.Changed += AppWindow_Changed;
-				xamlRoot.Changed += XamlRoot_Changed;
-			}
-
-			private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs e)
-			{
-				if (e.DidPositionChange && !e.DidSizeChange && !e.DidPresenterChange && !e.DidVisibilityChange && !e.DidZOrderChange)
-					return;
-
-				Refresh();
-			}
-
-			private void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs e)
-			{
-				// The XAML scale can arrive after the window has moved to another monitor.
-				if (sender.RasterizationScale != rasterizationScale)
-					Refresh();
-			}
-
-			private void Refresh()
-			{
-				rasterizationScale = xamlRoot.RasterizationScale;
-				window.RaiseSetTitleBarDragRegion(setTitleBarDragRegion);
-			}
-
-			public void Dispose()
-			{
-				appWindow.Changed -= AppWindow_Changed;
-				xamlRoot.Changed -= XamlRoot_Changed;
-			}
-		}
-
 		/// <summary>
 		/// Informs the bearer to refresh the drag region.
 		/// will not set<see cref="NonClientRegionKind.LeftBorder"/>, <see cref="NonClientRegionKind.RightBorder"/>, <see cref="NonClientRegionKind.Caption"/>when titleBarHeight less than 0
@@ -91,6 +41,60 @@ namespace Files.App.Helpers
 				source.SetRegionRects(NonClientRegionKind.RightBorder, [GetScaledRect(uiElement, new(size.Width, 0, borderThickness, titleBarHeight))]);
 				source.SetRegionRects(NonClientRegionKind.Caption, [GetScaledRect(uiElement, new(0, 0, size.Width, titleBarHeight))]);
 			}
+		}
+
+		/// <summary>
+		/// Registers window and DPI scale listeners to keep the title-bar drag region updated.
+		/// </summary>
+		public static IDisposable RegisterTitleBarDragRegion(this Window window, SetTitleBarDragRegionDelegate setTitleBarDragRegion)
+		{
+			var appWindow = window.AppWindow;
+			var xamlRoot = (window.Content as UIElement)?.XamlRoot;
+			var lastRasterizationScale = xamlRoot?.RasterizationScale ?? 0d;
+
+			void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+			{
+				if (args.DidSizeChange || args.DidPresenterChange || args.DidVisibilityChange)
+					window.RaiseSetTitleBarDragRegion(setTitleBarDragRegion);
+			}
+
+			void XamlRoot_Changed(XamlRoot sender, XamlRootChangedEventArgs args)
+			{
+				if (sender.RasterizationScale != lastRasterizationScale)
+				{
+					lastRasterizationScale = sender.RasterizationScale;
+					window.RaiseSetTitleBarDragRegion(setTitleBarDragRegion);
+				}
+			}
+
+			var disposed = false;
+			void Dispose()
+			{
+				if (disposed)
+					return;
+				disposed = true;
+
+				appWindow.Changed -= AppWindow_Changed;
+				if (xamlRoot is not null)
+					xamlRoot.Changed -= XamlRoot_Changed;
+				window.Closed -= Window_Closed;
+			}
+
+			void Window_Closed(object sender, WindowEventArgs args) => Dispose();
+
+			appWindow.Changed += AppWindow_Changed;
+			if (xamlRoot is not null)
+				xamlRoot.Changed += XamlRoot_Changed;
+			window.Closed += Window_Closed;
+
+			window.RaiseSetTitleBarDragRegion(setTitleBarDragRegion);
+
+			return new DragRegionSubscription(Dispose);
+		}
+
+		private sealed partial class DragRegionSubscription(Action dispose) : IDisposable
+		{
+			public void Dispose() => dispose();
 		}
 
 		private static RectInt32 GetScaledRect(this UIElement uiElement, RectInt32? r = null)

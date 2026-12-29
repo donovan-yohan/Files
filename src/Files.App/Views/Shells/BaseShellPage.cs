@@ -24,6 +24,7 @@ namespace Files.App.Views.Shells
 		private int _dateFormatChanged;
 
 		private TimeZoneInfo _lastDateTimeZone = TimeZoneInfo.Local;
+		private DateTimeOffset? _lastDateDisplayUpdate;
 
 		private (StatusBarViewModel?, int, int, StatusBarItemCountFormat) _lastStatusBarItemCountState;
 
@@ -273,6 +274,11 @@ namespace Files.App.Views.Shells
 		{
 			var contentPage = ContentPage
 				?? throw new InvalidOperationException("The content page is not available for selection.");
+
+			// Selecting the new item can scroll the renaming row away and recycle it, which cancels the rename;
+			// also skip it while a rename is being restarted after a list reset
+			if (contentPage.IsRenamingItem || contentPage.IsRenameRestartPending)
+				return;
 
 			// Raised by the directory watcher, which can fire while the user is typing in the
 			// omnibar - don't yank focus in that case (the omnibar's TryCancel doesn't help here
@@ -917,23 +923,28 @@ namespace Files.App.Views.Shells
 			var zone = TimeZoneInfo.Local;
 			if (formatChanged || !ReferenceEquals(zone, _lastDateTimeZone) || userSettingsService.GeneralSettingsService.DateTimeFormat == DateTimeFormats.Application)
 			{
+				UpdateDateDisplay(!formatChanged && ReferenceEquals(zone, _lastDateTimeZone));
 				_lastDateTimeZone = zone;
-				UpdateDateDisplay();
 			}
 		}
 
 		[DynamicWindowsRuntimeCast(typeof(SelectorItem))]
-		private void UpdateDateDisplay()
+		private void UpdateDateDisplay(bool skipFixedLabels = false)
 		{
 			// Only Details binds live date columns. Include buffered rows so scrolling needs no extra tick.
 			if (ContentPage is not DetailsLayoutPage details || details.FileList?.ItemsPanelRoot is not { } panel)
 				return;
 
+			var now = DateTimeOffset.Now;
+			var finalBefore = skipFixedLabels && now >= _lastDateDisplayUpdate ? _lastDateDisplayUpdate : null;
 			foreach (var child in panel.Children)
 			{
-				if (child is SelectorItem { Content: ListedItem item })
+				if (child is SelectorItem { Content: ListedItem item } &&
+					(finalBefore is not { } since || !item.AreDateLabelsFinal(since)))
 					item.UpdateReal();
 			}
+
+			_lastDateDisplayUpdate = now;
 		}
 
 		public virtual void Dispose()

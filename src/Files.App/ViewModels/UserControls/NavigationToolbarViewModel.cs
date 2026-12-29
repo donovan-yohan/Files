@@ -762,6 +762,15 @@ namespace Files.App.ViewModels.UserControls
 								: shellViewModel.WorkingDirectory;
 						var pathText = PathText ?? path;
 
+						// A folder name typed without its path is opened from the current folder, like in File Explorer
+						var relativeFolderPath = Path.Combine(workingDir, normalizedInput);
+						if (!Path.IsPathRooted(normalizedInput) && FolderHelpers.CheckFolderAccessWithWin32(relativeFolderPath))
+						{
+							SavePathToHistory(relativeFolderPath);
+							shellPage.NavigateToPath(relativeFolderPath);
+							return true;
+						}
+
 						if (await LaunchApplicationFromPath(pathText, workingDir))
 							return true;
 
@@ -969,6 +978,10 @@ namespace Files.App.ViewModels.UserControls
 
 		private static string NormalizePathInput(string currentInput, bool isFtp)
 		{
+			// Paths copied with "Copy as path" are wrapped in quotes
+			if (currentInput.Length > 2 && currentInput[0] == '"' && currentInput.IndexOf('"', 1) == currentInput.Length - 1)
+				currentInput = currentInput[1..^1];
+
 			if (currentInput.StartsWith(CommandLineParser.PowerShellFileSystemPrefix, StringComparison.OrdinalIgnoreCase))
 				currentInput = currentInput[CommandLineParser.PowerShellFileSystemPrefix.Length..];
 
@@ -1570,6 +1583,18 @@ namespace Files.App.ViewModels.UserControls
 		public void CancelSuggestionSearch()
 		{
 			_suggestSearchCTS?.Cancel();
+		}
+
+		/// <summary>
+		/// Clears the path suggestions and drops any that are still loading, so they can't show before the next populate.
+		/// </summary>
+		public void ClearPathModeSuggestions()
+		{
+			if (!_isDisposed)
+				_pathModeSuggestionsCTS.Cancel();
+
+			IsPathModeSuggestionAutoSelected = false;
+			PathModeSuggestionItems.Clear();
 		}
 
 		// Disposer
