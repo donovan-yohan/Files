@@ -65,6 +65,7 @@ namespace Files.App.Utils.Shell
 					"::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}" => Constants.UserEnvironmentPaths.NetworkFolderPath,
 					"::{208D2C60-3AEA-1069-A2D7-08002B30309D}" => Constants.UserEnvironmentPaths.NetworkFolderPath,
 					"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" => Constants.UserEnvironmentPaths.MyComputerPath,
+					"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}" => Constants.UserEnvironmentPaths.LibrariesFolderPath,
 					"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}\\Documents.library-ms" => ShellHelpers.GetLibraryFullPathFromShell(parsingPath),
 					"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}\\Pictures.library-ms" => ShellHelpers.GetLibraryFullPathFromShell(parsingPath),
 					"::{031E4825-7B94-4DC3-B131-E946B44C8DD5}\\Music.library-ms" => ShellHelpers.GetLibraryFullPathFromShell(parsingPath),
@@ -119,18 +120,27 @@ namespace Files.App.Utils.Shell
 			if (baseItem is null)
 				return null;
 
+			return SetLinkData(new ShellLinkItem(baseItem), linkItem);
+		}
+
+		/// <summary>
+		/// Reads only the data stored in the link file, without the link file's own shell properties.
+		/// </summary>
+		public static ShellLinkItem GetShellLinkData(ShellLink linkItem)
+			=> SetLinkData(new ShellLinkItem(), linkItem);
+
+		private static ShellLinkItem SetLinkData(ShellLinkItem link, ShellLink linkItem)
+		{
 			string targetPath = Environment.ExpandEnvironmentVariables(linkItem.TargetPath);
-			var link = new ShellLinkItem(baseItem)
-			{
-				// The attributes persisted in the link file avoid opening the target,
-				// which can block on unreachable network locations
-				IsFolder = linkItem.StoredTargetIsFolder() ?? linkItem.IsTargetFolder(targetPath),
-				RunAsAdmin = linkItem.RunAsAdministrator,
-				ShowWindowCommand = (Windows.Win32.UI.WindowsAndMessaging.SHOW_WINDOW_CMD)linkItem.ShowState,
-				Arguments = linkItem.Arguments,
-				WorkingDirectory = Environment.ExpandEnvironmentVariables(linkItem.WorkingDirectory),
-				TargetPath = targetPath
-			};
+
+			// The attributes persisted in the link file avoid opening the target,
+			// which can block on unreachable network locations
+			link.IsFolder = linkItem.StoredTargetIsFolder() ?? linkItem.IsTargetFolder(targetPath);
+			link.RunAsAdmin = linkItem.RunAsAdministrator;
+			link.ShowWindowCommand = (Windows.Win32.UI.WindowsAndMessaging.SHOW_WINDOW_CMD)linkItem.ShowState;
+			link.Arguments = linkItem.Arguments;
+			link.WorkingDirectory = Environment.ExpandEnvironmentVariables(linkItem.WorkingDirectory);
+			link.TargetPath = targetPath;
 
 			return link;
 		}

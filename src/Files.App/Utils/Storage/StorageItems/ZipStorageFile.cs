@@ -20,6 +20,7 @@ namespace Files.App.Utils.Storage
 	{
 		private readonly string containerPath;
 		private readonly BaseStorageFile? backingFile;
+		private readonly ArchiveFileInfo? entry;
 
 		public override string Path { get; }
 		public override string Name { get; }
@@ -64,7 +65,10 @@ namespace Files.App.Utils.Storage
 		public ZipStorageFile(string path, string containerPath, BaseStorageFile? backingFile) : this(path, containerPath)
 			=> this.backingFile = backingFile;
 		public ZipStorageFile(string path, string containerPath, ArchiveFileInfo entry) : this(path, containerPath)
-			=> DateCreated = entry.CreationTime == DateTime.MinValue ? DateTimeOffset.MinValue : entry.CreationTime;
+		{
+			this.entry = entry;
+			DateCreated = entry.CreationTime == DateTime.MinValue ? DateTimeOffset.MinValue : entry.CreationTime;
+		}
 		public ZipStorageFile(string path, string containerPath, ArchiveFileInfo entry, BaseStorageFile? backingFile) : this(path, containerPath, entry)
 			=> this.backingFile = backingFile;
 
@@ -388,19 +392,24 @@ namespace Files.App.Utils.Storage
 					await zipFile.ExtractFileAsync(entry.Index, ms);
 					ms.Position = 0;
 					using var inStream = new NonSeekableRandomAccessStreamForRead(ms, entry.Size);
-					return await cwsf.CreateFileAsync(inStream.AsStreamForRead(), desiredNewName, option.Convert());
+					var copiedFile = await cwsf.CreateFileAsync(inStream.AsStreamForRead(), desiredNewName, option.Convert());
+					CopyZoneIdentifierTo(copiedFile?.Path);
+					return copiedFile;
 				}
 				else
 				{
 					var destFile = await destFolder.CreateFileAsync(desiredNewName, option.Convert())
 						?? throw new IOException($"Failed to create destination file '{desiredNewName}'.");
 
-					await using var outStream = await destFile.OpenStreamForWriteAsync();
-					await SafetyExtensions.WrapAsync(() => zipFile.ExtractFileAsync(entry.Index, outStream), async (_, exception) =>
+					await using (var outStream = await destFile.OpenStreamForWriteAsync())
 					{
-						await destFile.DeleteAsync();
-						throw exception;
-					});
+						await SafetyExtensions.WrapAsync(() => zipFile.ExtractFileAsync(entry.Index, outStream), async (_, exception) =>
+						{
+							await destFile.DeleteAsync();
+							throw exception;
+						});
+					}
+					CopyZoneIdentifierTo(destFile.Path);
 					return destFile;
 				}
 			}, ((IPasswordProtectedItem)this).RetryWithCredentialsAsync));
@@ -434,15 +443,27 @@ namespace Files.App.Utils.Storage
 					zipStream.CopyTo(ms);
 					ms.Position = 0;
 					using var inStream = new NonSeekableRandomAccessStreamForRead(ms, (ulong)entry.Size);
-					return await cwsf.CreateFileAsync(inStream.AsStreamForRead(), desiredNewName, option.Convert());
+					var copiedFile = await cwsf.CreateFileAsync(inStream.AsStreamForRead(), desiredNewName, option.Convert());
+					CopyZoneIdentifierTo(copiedFile?.Path);
+					return copiedFile;
 				}
 				else
 				{
 					var destFile = await destFolder.CreateFileAsync(desiredNewName, option.Convert())
 						?? throw new IOException($"Failed to create destination file '{desiredNewName}'.");
-					await using var outStream = await destFile.OpenStreamForWriteAsync();
-					using var zipStream = zipFile.GetInputStream(entry);
-					zipStream.CopyTo(outStream);
+					try
+					{
+						await using (var outStream = await destFile.OpenStreamForWriteAsync())
+						using (var zipStream = zipFile.GetInputStream(entry))
+						{
+							zipStream.CopyTo(outStream);
+						}
+					}
+					finally
+					{
+						// A file left partly written is marked too
+						CopyZoneIdentifierTo(destFile.Path);
+					}
 					return destFile;
 				}
 			}, ((IPasswordProtectedItem)this).RetryWithCredentialsAsync));
@@ -467,9 +488,17 @@ namespace Files.App.Utils.Storage
 				}
 
 				using var hDestFile = fileToReplace.CreateSafeFileHandle(FileAccess.ReadWrite);
-				await using (var outStream = new FileStream(hDestFile, FileAccess.Write))
+				try
 				{
-					await zipFile.ExtractFileAsync(entry.Index, outStream);
+					await using (var outStream = new FileStream(hDestFile, FileAccess.Write))
+					{
+						await zipFile.ExtractFileAsync(entry.Index, outStream);
+					}
+				}
+				finally
+				{
+					// A file left partly written is marked too
+					CopyZoneIdentifierTo(fileToReplace.Path);
 				}
 			}, ((IPasswordProtectedItem)this).RetryWithCredentialsAsync));
 		}
@@ -495,10 +524,18 @@ namespace Files.App.Utils.Storage
 					if (string.Equals(entry.Name.Replace('\\', '/'), targetName, StringComparison.OrdinalIgnoreCase))
 					{
 						using var hDestFile = fileToReplace.CreateSafeFileHandle(FileAccess.ReadWrite);
-						await using (var outStream = new FileStream(hDestFile, FileAccess.Write))
-						using (var zipStream = zipFile.GetInputStream(entry))
+						try
 						{
-							zipStream.CopyTo(outStream);
+							await using (var outStream = new FileStream(hDestFile, FileAccess.Write))
+							using (var zipStream = zipFile.GetInputStream(entry))
+							{
+								zipStream.CopyTo(outStream);
+							}
+						}
+						finally
+						{
+							// A file left partly written is marked too
+							CopyZoneIdentifierTo(fileToReplace.Path);
 						}
 						return;
 					}
@@ -623,6 +660,13 @@ namespace Files.App.Utils.Storage
 		public override IAsyncOperation<StorageItemThumbnail?> GetThumbnailAsync(ThumbnailMode mode, uint requestedSize, ThumbnailOptions options)
 			=> Task.FromResult<StorageItemThumbnail?>(null).AsAsyncOperation();
 
+		// A file copied out of the archive keeps the archive's origin, e.g. that it was downloaded from the internet
+		private void CopyZoneIdentifierTo(string? path)
+		{
+			if (!string.IsNullOrEmpty(path))
+				Win32Helper.SetZoneIdentifier(path, Win32Helper.GetZoneIdentifier(containerPath));
+		}
+
 		private string GetEntryRelativePath()
 		{
 			var relative = Path.Substring(containerPath.Length).Trim('\\', '/');
@@ -674,6 +718,10 @@ namespace Files.App.Utils.Storage
 
 		private async Task<BaseBasicProperties> GetBasicProperties()
 		{
+			// The entry the file was listed from already has its properties
+			if (this.entry is { } listedEntry)
+				return new ZipFileBasicProperties(listedEntry);
+
 			using SevenZipExtractor? zipFile = await OpenZipFileAsync();
 			if (zipFile is null || zipFile.ArchiveFileData is null)
 			{

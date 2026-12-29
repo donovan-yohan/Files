@@ -23,9 +23,11 @@ namespace Files.App.Utils.Storage
 			int countLimit,
 			uint iconSize,
 			Func<List<ListedItem>, Task> intermediateAction,
-			Dictionary<string, BitmapImage>? defaultIconPairs = null)
+			Dictionary<string, BitmapImage>? defaultIconPairs = null,
+			CancellationToken folderSizesToken = default)
 		{
 			var sampler = new IntervalSampler(500);
+			var hasFlushedFirstBatch = false;
 			var tempList = new List<ListedItem>();
 			uint count = 0;
 			var firstRound = true;
@@ -36,7 +38,7 @@ namespace Files.App.Utils.Storage
 			while (true)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
-				IReadOnlyList<IStorageItem> items;
+				IReadOnlyList<IStorageItem>? items;
 
 				uint maxItemsToRetrieve = 300;
 
@@ -54,13 +56,17 @@ namespace Files.App.Utils.Storage
 
 				try
 				{
-					items = await rootFolder.GetItemsAsync(count, maxItemsToRetrieve);
+					items = await rootFolder.GetItemsAsync(count, maxItemsToRetrieve).AsCancelableTask(cancellationToken);
 					if (items is null || items.Count == 0)
 					{
 						break;
 					}
 				}
 				catch (NotImplementedException)
+				{
+					break;
+				}
+				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) // The folder was left
 				{
 					break;
 				}
@@ -112,7 +118,7 @@ namespace Files.App.Utils.Storage
 										folder.FileSize = size.ToSizeString();
 									}
 
-									_ = folderSizeProvider.UpdateAsync(folderPath, cancellationToken);
+									_ = folderSizeProvider.UpdateAsync(folderPath, folderSizesToken);
 								}
 							}
 						}
@@ -146,8 +152,9 @@ namespace Files.App.Utils.Storage
 				if (countLimit > -1 && count >= countLimit)
 					break;
 
-				if (intermediateAction is not null && (items.Count == maxItemsToRetrieve || sampler.CheckNow()))
+				if (intermediateAction is not null && (hasFlushedFirstBatch ? sampler.CheckNow() : tempList.Count > 0))
 				{
+					hasFlushedFirstBatch = true;
 					await intermediateAction(tempList);
 
 					// clear the temporary list every time we do an intermediate action

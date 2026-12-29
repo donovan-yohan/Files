@@ -68,6 +68,8 @@ namespace Files.App.Views.Layouts
 
 		protected NavigationArguments? navigationArguments;
 
+		private bool isTabListEmpty;
+
 		private CancellationTokenSource? shellContextMenuItemCancellationToken;
 		private CancellationTokenSource? groupingCancellationToken;
 
@@ -121,6 +123,7 @@ namespace Files.App.Views.Layouts
 		public IShellPage? ParentShellPageInstance { get; private set; }
 
 		public bool IsRenamingItem { get; set; }
+		public bool IsRenameRestartPending { get; protected set; }
 		public bool LockPreviewPaneContent { get; set; }
 
 		protected static TimeSpan RenameDoubleClickGuardDuration
@@ -468,7 +471,7 @@ namespace Files.App.Views.Layouts
 						IsSearchResultPage = args.IsSearchResultPage,
 						SearchPathParam = args.SearchPathParam,
 						SearchQuery = args.SearchQuery,
-						IsLayoutSwitch = true,
+						IsLayoutSwitch = !isTabListEmpty,
 						AssociatedTabInstance = parentShellPage
 					});
 
@@ -582,9 +585,23 @@ namespace Files.App.Views.Layouts
 					folderSettings.DirectoryGroupOption = GroupOption.None;
 
 				if (!args.IsLayoutSwitch || previousDirectory != workingDir)
-					shellViewModel.RefreshItems(previousDirectory, SetSelectedItemsOnNavigation);
+				{
+					if (this is ColumnsLayoutPage)
+					{
+						isTabListEmpty = true;
+						shellViewModel.CancelLoadAndClearFiles();
+					}
+					else
+					{
+						isTabListEmpty = false;
+						shellViewModel.RefreshItems(previousDirectory, SetSelectedItemsOnNavigation);
+					}
+				}
 				else
+				{
+					isTabListEmpty = false;
 					parentShellPage.ToolbarViewModel.CanGoForward = false;
+				}
 			}
 			else
 			{
@@ -888,9 +905,10 @@ namespace Files.App.Views.Layouts
 					if (!UIHelpers.IsTextInputFocused(XamlRoot))
 						ItemManipulationModel.FocusSelectedItems();
 				}
+				// In Columns, only the column the navigation opened takes the focus, so the other columns don't move it as they load
 				else if (navigationArguments is not null &&
 					ParentShellPageInstance is { } parentShellPage &&
-					parentShellPage.InstanceViewModel.FolderSettings.LayoutMode is not FolderLayoutModes.ColumnView)
+					(parentShellPage.InstanceViewModel.FolderSettings.LayoutMode is not FolderLayoutModes.ColumnView || navigationArguments.FocusOnNavigation))
 				{
 					if (!UIHelpers.IsTextInputFocused(XamlRoot))
 						parentShellPage.PaneHolder?.FocusActivePane();
@@ -1311,7 +1329,11 @@ namespace Files.App.Views.Layouts
 
 		private void UnhookScrollDeferTracking()
 		{
-			scrollSettleTimer?.Stop();
+			if (scrollSettleTimer?.IsRunning == true)
+			{
+				scrollSettleTimer.Stop();
+				ParentShellPageInstance?.ShellViewModel?.NotifyScrollStateChanged(false);
+			}
 
 			if (deferScrollViewer is not null)
 			{
@@ -1457,30 +1479,36 @@ namespace Files.App.Views.Layouts
 			scrollSettleTimer.Start();
 		}
 
+		private static class RowInputHandlers
+		{
+			// Marks containers whose input handlers are attached, on the row itself so it survives wrapper recreation
+			public static readonly DependencyProperty AreAttachedProperty =
+				DependencyProperty.RegisterAttached("AreAttached", typeof(bool), typeof(RowInputHandlers), new PropertyMetadata(false));
+		}
+
 		private void RefreshContainer(SelectorItem container, bool inRecycleQueue)
 		{
 			container.Loaded -= FileListItem_Loaded;
-			container.PointerPressed -= FileListItem_PointerPressed;
-			container.PointerEntered -= FileListItem_PointerEntered;
-			container.PointerExited -= FileListItem_PointerExited;
-			container.Tapped -= FileListItem_Tapped;
-			container.DoubleTapped -= FileListItem_DoubleTapped;
-			container.RightTapped -= FileListItem_RightTapped;
 
 			if (inRecycleQueue)
 			{
 				UninitializeDrag(container);
+				return;
 			}
-			else
-			{
-				container.Loaded += FileListItem_Loaded;
-				container.PointerPressed += FileListItem_PointerPressed;
-				container.PointerEntered += FileListItem_PointerEntered;
-				container.PointerExited += FileListItem_PointerExited;
-				container.Tapped += FileListItem_Tapped;
-				container.DoubleTapped += FileListItem_DoubleTapped;
-				container.RightTapped += FileListItem_RightTapped;
-			}
+
+			container.Loaded += FileListItem_Loaded;
+
+			// Recycled containers are out of view and get no input, so these stay attached for the container's lifetime
+			if ((bool)container.GetValue(RowInputHandlers.AreAttachedProperty))
+				return;
+
+			container.SetValue(RowInputHandlers.AreAttachedProperty, true);
+			container.PointerPressed += FileListItem_PointerPressed;
+			container.PointerEntered += FileListItem_PointerEntered;
+			container.PointerExited += FileListItem_PointerExited;
+			container.Tapped += FileListItem_Tapped;
+			container.DoubleTapped += FileListItem_DoubleTapped;
+			container.RightTapped += FileListItem_RightTapped;
 		}
 
 		private void RefreshItem(SelectorItem container, object item, bool inRecycleQueue, ContainerContentChangingEventArgs args)

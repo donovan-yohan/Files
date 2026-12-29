@@ -329,6 +329,8 @@ namespace Files.App.Helpers
 				tabLocationHeader = Strings.ThisPC.GetLocalizedResource();
 			else if (currentPath.Equals(Constants.UserEnvironmentPaths.NetworkFolderPath, StringComparison.OrdinalIgnoreCase))
 				tabLocationHeader = Strings.Network.GetLocalizedResource();
+			else if (currentPath.Equals(Constants.UserEnvironmentPaths.LibrariesFolderPath, StringComparison.OrdinalIgnoreCase))
+				tabLocationHeader = Strings.SidebarLibraries.GetLocalizedResource();
 			else if (App.LibraryManager.TryGetLibrary(currentPath, out var library))
 			{
 				var libraryName = System.IO.Path.GetFileNameWithoutExtension(library.Path)
@@ -368,7 +370,8 @@ namespace Files.App.Helpers
 					var rootItem = await FilesystemTasks.WrapNullable(() => DriveHelpers.GetRootFromPathAsync(currentPath));
 					if (rootItem)
 					{
-						var currentFolderResult = await FilesystemTasks.WrapNullable(() => StorageFileExtensions.DangerousGetFolderFromPathAsync(currentPath, rootItem.Result));
+						// Looked up off the UI thread, since returning to it waits while it's busy loading the folder
+						var currentFolderResult = await Task.Run(() => FilesystemTasks.WrapNullable(() => StorageFileExtensions.DangerousGetFolderFromPathAsync(currentPath, rootItem.Result)));
 						if (currentFolderResult.Result is { } currentFolder && !string.IsNullOrEmpty(currentFolder.DisplayName))
 							tabLocationHeader = currentFolder.DisplayName;
 					}

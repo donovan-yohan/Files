@@ -157,7 +157,8 @@ namespace Files.App.Views.Layouts
 				SearchQuery = args.SearchQuery,
 				SearchPathParam = args.SearchPathParam,
 				NavPathParam = path,
-				SelectItems = path == args.NavPathParam ? args.SelectItems : null
+				SelectItems = path == args.NavPathParam ? args.SelectItems : null,
+				FocusOnNavigation = path == args.NavPathParam
 			});
 
 			var index = 0;
@@ -169,7 +170,8 @@ namespace Files.App.Views.Layouts
 					{
 						Column = ++index,
 						NavPathParam = path,
-						SelectItems = path == args.NavPathParam ? args.SelectItems : null
+						SelectItems = path == args.NavPathParam ? args.SelectItems : null,
+						FocusOnNavigation = path == args.NavPathParam
 					});
 			}
 		}
@@ -293,7 +295,19 @@ namespace Files.App.Views.Layouts
 				});
 			}
 
+			UpdateTabFolder();
 			ContentChanged(ActiveColumnShellPage);
+		}
+
+		/// <summary>
+		/// Shows the folder of the last column as the tab's folder.
+		/// </summary>
+		[WinRT.DynamicWindowsRuntimeCast(typeof(Frame))]
+		public void UpdateTabFolder()
+		{
+			if (ParentShellPageInstance?.ShellViewModel is { } tabViewModel &&
+				(ColumnHost.ActiveBlades.LastOrDefault()?.Content as Frame)?.Content is ColumnShellPage { ShellViewModel: { } columnViewModel })
+				tabViewModel.CurrentFolder = columnViewModel.CurrentFolder;
 		}
 
 		[WinRT.DynamicWindowsRuntimeCast(typeof(Frame))]

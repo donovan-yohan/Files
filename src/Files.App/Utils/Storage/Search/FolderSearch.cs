@@ -440,82 +440,84 @@ namespace Files.App.Utils.Storage
 			if (token.IsCancellationRequested)
 				return;
 
-			foreach (var match in taggedFiles)
+			var paths = taggedFiles.TakeWhile(_ => !token.IsCancellationRequested && GetRemainingItemCount(results) > 0)
+				.Where(x => MatchesTagExpression(x.Tags, expression) &&
+					(!string.IsNullOrEmpty(folder) || !StorageTrashBinService.IsUnderTrashBin(x.FilePath)))
+				.Select(x => x.FilePath);
+			var notFoundPaths = await Task.Factory.StartNew(
+				() => AddTaggedItems(paths, results, token),
+				token,
+				TaskCreationOptions.LongRunning,
+				TaskScheduler.Default)
+				.WaitAsync(token);
+
+			foreach (var path in notFoundPaths)
 			{
-				if (token.IsCancellationRequested)
-					return;
-
-				if (!MatchesTagExpression(match.Tags, expression) ||
-					(string.IsNullOrEmpty(folder) && StorageTrashBinService.IsUnderTrashBin(match.FilePath)))
-					continue;
-
-				(FindCloseSafeHandle? hFile, WIN32_FIND_DATAW findData) = await Task.Run(() =>
-				{
-					WIN32_FIND_DATAW findDataTsk = default;
-					FindCloseSafeHandle hFileTsk;
-					unsafe
-					{
-						hFileTsk = PInvoke.FindFirstFileEx(match.FilePath, FINDEX_INFO_LEVELS.FindExInfoBasic,
-							&findDataTsk, FINDEX_SEARCH_OPS.FindExSearchNameMatch, FIND_FIRST_EX_FLAGS.FIND_FIRST_EX_LARGE_FETCH);
-					}
-					return (hFileTsk, findDataTsk);
-				}, token).WithTimeoutAsync(TimeSpan.FromSeconds(5));
-				if (token.IsCancellationRequested)
-				{
-					hFile?.Dispose();
-					return;
-				}
-
-				if (hFile is { IsInvalid: false } tagSearchHandle)
-				{
-					using (tagSearchHandle)
-					{
-						string fileName = findData.cFileName.ToString();
-						var isSystem = ((FileAttributes)findData.dwFileAttributes & FileAttributes.System) == FileAttributes.System;
-						var isHidden = ((FileAttributes)findData.dwFileAttributes & FileAttributes.Hidden) == FileAttributes.Hidden;
-						var startWithDot = fileName.StartsWith('.');
-
-						bool shouldBeListed = (!isHidden ||
-							(UserSettingsService.FoldersSettingsService.ShowHiddenItems &&
-							(!isSystem || UserSettingsService.FoldersSettingsService.ShowProtectedSystemFiles))) &&
-							(!startWithDot || UserSettingsService.FoldersSettingsService.ShowDotFiles);
-
-						if (shouldBeListed)
-						{
-							var item = GetListedItemAsync(match.FilePath, findData);
-							if (item is not null)
-								AddResult(results, item, token);
-						}
-					}
-				}
-				else
-				{
-					hFile?.Dispose();
-					try
-					{
-						IStorageItem? item = (await GetStorageFileAsync(match.FilePath)).Result;
-						if (token.IsCancellationRequested)
-							return;
-
-						item ??= (await GetStorageFolderAsync(match.FilePath)).Result;
-						if (token.IsCancellationRequested)
-							return;
-
-						if (item is not null && (!item.Name.StartsWith('.') || UserSettingsService.FoldersSettingsService.ShowDotFiles))
-						{
-							AddResult(results, await GetListedItemAsync(item), token);
-						}
-					}
-					catch (Exception ex)
-					{
-						App.Logger.LogWarning(ex, "Error creating ListedItem from StorageItem");
-					}
-				}
-
-				// Missing or filtered entries do not consume a suggestion slot.
 				if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
 					return;
+
+				try
+				{
+					IStorageItem? item = (await GetStorageFileAsync(path)).Result;
+					if (token.IsCancellationRequested)
+						return;
+
+					item ??= (await GetStorageFolderAsync(path)).Result;
+					if (token.IsCancellationRequested)
+						return;
+
+					if (item is not null && (!item.Name.StartsWith('.') || UserSettingsService.FoldersSettingsService.ShowDotFiles))
+					{
+						AddResult(results, await GetListedItemAsync(item), token);
+					}
+				}
+				catch (Exception ex)
+				{
+					App.Logger.LogWarning(ex, "Error creating ListedItem from StorageItem");
+				}
 			}
+		}
+
+		// Returns the paths that Win32 couldn't find, which are left to the StorageFile API
+		private List<string> AddTaggedItems(IEnumerable<string> paths, IList<ListedItem> results, CancellationToken token)
+		{
+			var showHiddenItems = UserSettingsService.FoldersSettingsService.ShowHiddenItems;
+			var showProtectedSystemFiles = UserSettingsService.FoldersSettingsService.ShowProtectedSystemFiles;
+			var showDotFiles = UserSettingsService.FoldersSettingsService.ShowDotFiles;
+			var requiresFindTimeout = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+			var notFoundPaths = new List<string>();
+
+			foreach (var path in paths)
+			{
+				if (token.IsCancellationRequested || GetRemainingItemCount(results) == 0)
+					break;
+
+				var root = Path.GetPathRoot(path) ?? path;
+				if (!requiresFindTimeout.TryGetValue(root, out var useTimeout))
+					requiresFindTimeout[root] = useTimeout = RequiresFindTimeout(root);
+
+				using var findHandle = FindFirstFile(path, useTimeout, out var findData, token, matchAll: false);
+				if (findHandle is null || findHandle.IsInvalid)
+				{
+					notFoundPaths.Add(path);
+					continue;
+				}
+
+				var fileName = findData.cFileName.ToString();
+				var attributes = (FileAttributes)findData.dwFileAttributes;
+				var isSystem = attributes.HasFlag(FileAttributes.System);
+				var isHidden = attributes.HasFlag(FileAttributes.Hidden);
+
+				bool shouldBeListed = (!isHidden || (showHiddenItems && (!isSystem || showProtectedSystemFiles))) &&
+					(!fileName.StartsWith('.') || showDotFiles);
+
+				if (shouldBeListed && GetListedItemAsync(path, findData) is { } item)
+					AddResult(results, item, token);
+			}
+
+			RaiseSearchTickIfDue(token);
+
+			return notFoundPaths;
 		}
 
 		private async Task AddItemsAsync(string folder, IList<ListedItem> results, CancellationToken token)
@@ -654,12 +656,13 @@ namespace Files.App.Utils.Storage
 			}
 		}
 
-		private static FindCloseSafeHandle? FindFirstFile(string folder, bool useTimeout, out WIN32_FIND_DATAW findData, CancellationToken token)
+		private static FindCloseSafeHandle? FindFirstFile(string folder, bool useTimeout, out WIN32_FIND_DATAW findData, CancellationToken token, bool matchAll = true)
 		{
+			var pattern = matchAll ? Path.Join(folder, "*") : folder;
 			if (!useTimeout)
-				return FindFirstFile(folder, out findData);
+				return FindFirstFile(pattern, out findData);
 
-			var findTask = Task.Run(() => (Handle: FindFirstFile(folder, out var data), Data: data));
+			var findTask = Task.Run(() => (Handle: FindFirstFile(pattern, out var data), Data: data));
 			try
 			{
 				if (findTask.Wait(TimeSpan.FromSeconds(5), token))
@@ -677,10 +680,10 @@ namespace Files.App.Utils.Storage
 			return null;
 		}
 
-		private static unsafe FindCloseSafeHandle FindFirstFile(string folder, out WIN32_FIND_DATAW findData)
+		private static unsafe FindCloseSafeHandle FindFirstFile(string pattern, out WIN32_FIND_DATAW findData)
 		{
 			WIN32_FIND_DATAW data = default;
-			var handle = PInvoke.FindFirstFileEx(Path.Join(folder, "*"), FINDEX_INFO_LEVELS.FindExInfoBasic,
+			var handle = PInvoke.FindFirstFileEx(pattern, FINDEX_INFO_LEVELS.FindExInfoBasic,
 				&data, FINDEX_SEARCH_OPS.FindExSearchNameMatch, FIND_FIRST_EX_FLAGS.FIND_FIRST_EX_LARGE_FETCH);
 			findData = data;
 			return handle;
