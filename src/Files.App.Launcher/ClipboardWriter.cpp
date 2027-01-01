@@ -118,7 +118,7 @@ namespace
 		HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
 		Request request{};
 		if (GetFileType(input) != FILE_TYPE_PIPE || !ReadExact(input, &request, sizeof(request)) ||
-			request.magic != 0x31424346 || !request.sequence || request.bytes < 4 || request.bytes > 16 * 1024 * 1024 || request.bytes % 2 ||
+			request.magic != 0x31424346 || request.bytes < 4 || request.bytes > 16 * 1024 * 1024 || request.bytes % 2 ||
 			(request.effect != DROPEFFECT_COPY && request.effect != DROPEFFECT_MOVE && request.effect != (DROPEFFECT_COPY | DROPEFFECT_LINK)))
 			return Invalid;
 
@@ -175,7 +175,10 @@ namespace
 		}
 
 		Result result = Superseded;
-		if (GetClipboardSequenceNumber() == request.sequence)
+		// Zero can mean a fresh window station or lack of access. Require the lock,
+		// the exact original sequence and an empty, unowned clipboard for that case.
+		if (GetClipboardSequenceNumber() == request.sequence &&
+			(request.sequence != 0 || (!GetClipboardOwner() && CountClipboardFormats() == 0)))
 		{
 			// Transfer the effect first so an interrupted cut cannot become a plain copy.
 			result = Failed;

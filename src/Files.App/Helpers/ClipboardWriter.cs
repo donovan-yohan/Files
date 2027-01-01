@@ -23,7 +23,7 @@ namespace Files.App.Helpers
 
 		private static uint Publish(IReadOnlyList<string> paths, uint effect, uint sequence, Func<bool> isCurrent, CancellationToken token)
 		{
-			if (paths.Count == 0 || effect is not (1 or 2 or 5) || sequence == 0)
+			if (paths.Count == 0 || effect is not (1 or 2 or 5))
 				return 0;
 
 			int chars = 1;

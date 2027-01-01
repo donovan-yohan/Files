@@ -263,6 +263,16 @@ static void exercise(const fs::path& root)
 		paths.push_back(file.native());
 	}
 
+	const auto initial = GetClipboardSequenceNumber();
+	std::printf("initial sequence=%lu formats=%d\n", initial, CountClipboardFormats());
+	CHECK(initial == 0 && !GetClipboardOwner() && CountClipboardFormats() == 0);
+	run("first copy", request(initial, DROPEFFECT_COPY, paths), 0);
+	CHECK(GetClipboardSequenceNumber() != 0);
+	receive(paths, DROPEFFECT_COPY);
+	const auto replacement = seed(L"newer");
+	run("stale first move", request(initial, DROPEFFECT_MOVE, paths), 3);
+	preserved(replacement);
+
 	for (DWORD effect : { DROPEFFECT_COPY, DROPEFFECT_MOVE })
 	{
 		auto sequence = seed(L"prior");
