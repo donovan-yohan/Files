@@ -60,10 +60,11 @@ namespace Files.App.Helpers
 				return IsCurrent && queue.SequenceChanged(expected);
 			}
 
-			internal async Task<bool> PublishAsync(Func<uint, Task<uint>> write)
+			internal async Task<bool> PublishAsync(Func<uint, Task<uint>> write, bool validatesUnderLock = false)
 			{
 				var expected = await ExpectedAsync();
-				if (!IsCurrent || expected == 0 || ready.Task.IsCompleted)
+				// Only the native writer can distinguish a fresh clipboard from an unavailable one under lock.
+				if (!IsCurrent || (expected == 0 && !validatesUnderLock) || ready.Task.IsCompleted)
 					return false;
 
 				var completion = new TaskCompletionSource<Commit>(TaskCreationOptions.RunContinuationsAsynchronously);

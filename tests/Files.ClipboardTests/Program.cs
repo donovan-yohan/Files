@@ -9,6 +9,47 @@ static void Check(bool ok, string message)
 		throw new InvalidOperationException(message);
 }
 
+// A virtual provider cannot check an initial zero under the clipboard lock.
+foreach (uint initial in new[] { 0u, 12u })
+{
+	uint clipboard = initial;
+	var queue = new ClipboardQueue(() => clipboard);
+	var request = queue.Begin();
+	var paste = queue.CanPasteAsync();
+	var dispatched = false;
+	var published = await request.PublishAsync(expected =>
+	{
+		dispatched = true;
+		Check(expected == clipboard, "Unexpected provider sequence");
+		return Task.FromResult(++clipboard);
+	});
+	if (!published)
+		request.Cancel();
+	Check(dispatched == (initial != 0) && published == dispatched, "Unsafe provider dispatch at sequence zero");
+	Check(await paste == published && clipboard == (initial == 0 ? 0u : 13u), "Incorrect provider publication");
+}
+
+// The native writer checks the original sequence under lock, even at zero.
+foreach (var external in new[] { false, true })
+{
+	uint clipboard = 0;
+	var queue = new ClipboardQueue(() => clipboard);
+	var request = queue.Begin();
+	var paste = queue.CanPasteAsync();
+	if (external)
+		clipboard = 7;
+	var dispatched = false;
+	var published = await request.PublishAsync(expected =>
+	{
+		dispatched = true;
+		Check(expected == 0, "Replaced the initial clipboard precondition");
+		return Task.FromResult(clipboard == expected ? ++clipboard : 0u);
+	}, validatesUnderLock: true);
+	Check(dispatched && published == !external, "First clipboard publication refused or stale request accepted");
+	Check(await paste == !external && await queue.CanPasteAsync(), "Wrong first paste outcome");
+	Check(clipboard == (external ? 7 : 1), "Changed the wrong clipboard");
+}
+
 foreach (var external in new[] { false, true })
 {
 	uint clipboard = 12;

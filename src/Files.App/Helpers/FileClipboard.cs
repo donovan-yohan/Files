@@ -39,7 +39,7 @@ namespace Files.App.Helpers
 			internal Task<bool> PublishPathsAsync(IReadOnlyList<string> paths, DataPackageOperation operation, bool allowLink = false)
 			{
 				var effect = operation == DataPackageOperation.Copy && allowLink ? operation | DataPackageOperation.Link : operation;
-				return PublishAsync(sequence => ClipboardWriter.PublishAsync(paths, (uint)effect, sequence, intent.IsLatest));
+				return PublishAsync(sequence => ClipboardWriter.PublishAsync(paths, (uint)effect, sequence, intent.IsLatest), validatesUnderLock: true);
 			}
 
 			// Provider objects cannot be reconstructed from file names in the native helper.
@@ -56,14 +56,14 @@ namespace Files.App.Helpers
 					Clipboard.SetContent(package);
 					pendingSequence = PInvoke.GetClipboardSequenceNumber();
 					return Task.FromResult(IsOurClipboard() ? pendingSequence : 0u);
-				});
+				}, validatesUnderLock: false);
 			}
 
-			private async Task<bool> PublishAsync(Func<uint, Task<uint>> write)
+			private async Task<bool> PublishAsync(Func<uint, Task<uint>> write, bool validatesUnderLock)
 			{
 				try
 				{
-					if (await intent.PublishAsync(write))
+					if (await intent.PublishAsync(write, validatesUnderLock))
 						return true;
 				}
 				catch (Exception ex)
